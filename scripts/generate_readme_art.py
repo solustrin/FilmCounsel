@@ -284,7 +284,7 @@ def compose_hero_banner(discover_path: Path, detail_path: Path, out_path: Path) 
         ("26 Genres & Filters", 78, 524, 214),
         ("Personal Picks", 304, 524, 178),
         ("Watchlist & Notes", 78, 574, 206),
-        ("Custom Themes", 296, 574, 186),
+        ("Surprise Picker", 296, 574, 186),
     )
     pill_font = QFont(UI_FONT, 12, QFont.Weight.Bold)
     p.setFont(pill_font)
