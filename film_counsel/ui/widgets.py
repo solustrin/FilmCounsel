@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 from film_counsel.config import ALL_GENRES
 from film_counsel.language import SUPPORTED_LANGUAGES
 from film_counsel.models import Film, TasteProfile, WatchlistEntry
-from film_counsel.ui.animations import fade_in_widget
+from film_counsel.ui.animations import AnimatedStackedWidget, fade_in_widget
 from film_counsel.ui.fonts import DISPLAY_FONT, UI_FONT
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE, render_placeholder_poster
@@ -471,12 +471,119 @@ class StarRatingBar(QWidget):
             )
 
 
+class SimilarFilmItem(QFrame):
+    """Compact clickable movie row inside the MovieDetailSheet's inline Similar Movies view."""
+
+    clicked = Signal(object)  # Film
+
+    POSTER_W = 48
+    POSTER_H = 72
+
+    def __init__(self, film: Film, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.film = film
+        self.setObjectName("SimilarFilmItem")
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setStyleSheet(
+            f"QFrame#SimilarFilmItem {{ background-color: #1B1F29; border: 1px solid {PALETTE['border']}; border-radius: 11px; }}"
+            f"QFrame#SimilarFilmItem:hover {{ background-color: #212633; border-color: {PALETTE['border_strong']}; }}"
+        )
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 10, 12, 10)
+        row.setSpacing(12)
+
+        self.poster_lbl = QLabel()
+        self.poster_lbl.setFixedSize(self.POSTER_W, self.POSTER_H)
+        self.poster_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.poster_lbl.setStyleSheet("background: transparent; border: none;")
+        placeholder = render_placeholder_poster(film, self.POSTER_W, self.POSTER_H)
+        self.poster_lbl.setPixmap(
+            _rounded_cover_pixmap(placeholder.toImage(), self.POSTER_W, self.POSTER_H, radius=6)
+        )
+        row.addWidget(self.poster_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        info = QVBoxLayout()
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(3)
+
+        top_line = QHBoxLayout()
+        top_line.setContentsMargins(0, 0, 0, 0)
+        top_line.setSpacing(8)
+
+        title_lbl = QLabel()
+        title_lbl.setToolTip(film.title)
+        title_font = QFont(UI_FONT, 10)
+        title_font.setWeight(QFont.Weight.Bold)
+        title_lbl.setFont(title_font)
+        title_lbl.setText(QFontMetrics(title_font).elidedText(film.title, Qt.TextElideMode.ElideRight, 232))
+        title_lbl.setStyleSheet(f"color: {PALETTE['text']}; background: transparent; border: none;")
+        top_line.addWidget(title_lbl, 1)
+
+        if film.rating is not None:
+            rate_wrap = QFrame()
+            rate_wrap.setStyleSheet(
+                "QFrame { background: rgba(212, 163, 89, 28); border: 1px solid rgba(212, 163, 89, 75); border-radius: 9px; }"
+            )
+            rl = QHBoxLayout(rate_wrap)
+            rl.setContentsMargins(6, 2, 6, 2)
+            rl.setSpacing(3)
+            st = QLabel()
+            st.setStyleSheet("background: transparent; border: none;")
+            st.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 10))
+            rl.addWidget(st)
+            rv = QLabel(film.formatted_rating)
+            rv.setStyleSheet(
+                f"font-size: 11px; font-weight: 700; color: {PALETTE['gold']}; background: transparent; border: none;"
+            )
+            rl.addWidget(rv)
+            top_line.addWidget(rate_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        info.addLayout(top_line)
+
+        meta_parts: list[str] = []
+        if film.year:
+            meta_parts.append(str(film.year))
+        if film.runtime_min:
+            meta_parts.append(film.formatted_runtime)
+        if film.language:
+            meta_parts.append(film.language)
+        meta_lbl = QLabel(" · ".join(meta_parts) if meta_parts else ", ".join(film.genres[:2]))
+        meta_lbl.setStyleSheet(f"font-size: 11.5px; color: {PALETTE['text_secondary']}; background: transparent; border: none;")
+        info.addWidget(meta_lbl)
+
+        reason_text = film.match_reason or (", ".join(film.genres[:3]) if film.genres else "")
+        if reason_text:
+            reason_lbl = QLabel(reason_text)
+            reason_lbl.setStyleSheet(
+                f"font-size: 11px; color: {PALETTE['gold']}; background: transparent; border: none;"
+            )
+            info.addWidget(reason_lbl)
+
+        row.addLayout(info, 1)
+
+    def set_poster_image(self, img: QImage, *, animate: bool = True) -> None:
+        if img.isNull():
+            return
+        self.poster_lbl.setPixmap(
+            _rounded_cover_pixmap(img, self.POSTER_W, self.POSTER_H, radius=6)
+        )
+        if animate:
+            fade_in_widget(self.poster_lbl, duration_ms=160, start_opacity=0.25)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.film)
+        super().mouseReleaseEvent(event)
+
+
 class MovieDetailSheet(QWidget):
-    """Slide-over right-edge movie detail overlay — keeps browsing 100% uncluttered until clicked."""
+    """Slide-over right-edge movie detail overlay with inline Similar Movies explorer."""
 
     watchlist_save_requested = Signal(object, str, object, str)
     watchlist_remove_requested = Signal(str)
     find_similar_requested = Signal(object)
+    similar_film_selected = Signal(object)
     dismiss_requested = Signal(object)
     closed = Signal()
 
@@ -487,6 +594,8 @@ class MovieDetailSheet(QWidget):
         self._film: Film | None = None
         self._entry: WatchlistEntry | None = None
         self._slide_anim: QPropertyAnimation | None = None
+        self._history_stack: list[Film] = []
+        self._similar_cards: dict[str, SimilarFilmItem] = {}
 
         self._notes_timer = QTimer(self)
         self._notes_timer.setSingleShot(True)
@@ -508,23 +617,39 @@ class MovieDetailSheet(QWidget):
 
         panel_outer = QVBoxLayout(self._panel)
         panel_outer.setContentsMargins(0, 0, 0, 0)
+        panel_outer.setSpacing(0)
 
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        panel_outer.addWidget(scroll)
+        self._sheet_stack = AnimatedStackedWidget(duration_ms=175)
+        panel_outer.addWidget(self._sheet_stack, 1)
+
+        # ---- Page 0: Movie Details ----
+        self._detail_scroll = QScrollArea()
+        self._detail_scroll.setWidgetResizable(True)
+        self._detail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._sheet_stack.addWidget(self._detail_scroll)
 
         body = QWidget()
         body.setObjectName("SheetBody")
         body.setStyleSheet("QWidget#SheetBody { background: #161920; }")
-        scroll.setWidget(body)
+        self._detail_scroll.setWidget(body)
 
         layout = QVBoxLayout(body)
         layout.setContentsMargins(26, 22, 26, 28)
         layout.setSpacing(16)
 
-        # Top row: Genre eyebrow + crisp Close button
+        # Top row: Optional history Back button + Genre eyebrow + crisp Close button
         top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+
+        self.history_back_btn = QPushButton("Back")
+        self.history_back_btn.setObjectName("SoftButton")
+        self.history_back_btn.setFixedHeight(28)
+        self.history_back_btn.setIcon(svg_icon("arrow-left", PALETTE["text_secondary"], 13))
+        self.history_back_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.history_back_btn.clicked.connect(self._step_back_history)
+        self.history_back_btn.setVisible(False)
+        top_row.addWidget(self.history_back_btn)
+
         self.genre_eyebrow = QLabel("")
         self.genre_eyebrow.setStyleSheet(
             f"font-size: 11px; font-weight: 700; color: {PALETTE['gold']}; "
@@ -686,6 +811,64 @@ class MovieDetailSheet(QWidget):
 
         layout.addStretch(1)
 
+        # ---- Page 1: Inline Similar Movies Explorer ----
+        similar_page = QWidget()
+        similar_page.setObjectName("SimilarSheetBody")
+        similar_page.setStyleSheet("QWidget#SimilarSheetBody { background: #161920; }")
+        sim_outer = QVBoxLayout(similar_page)
+        sim_outer.setContentsMargins(22, 20, 22, 0)
+        sim_outer.setSpacing(12)
+
+        sim_top = QHBoxLayout()
+        sim_top.setSpacing(8)
+        self._sim_back_btn = QPushButton("Back")
+        self._sim_back_btn.setObjectName("SoftButton")
+        self._sim_back_btn.setFixedHeight(30)
+        self._sim_back_btn.setIcon(svg_icon("arrow-left", PALETTE["text_secondary"], 14))
+        self._sim_back_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self._sim_back_btn.clicked.connect(self.show_detail_view)
+        sim_top.addWidget(self._sim_back_btn)
+
+        sim_top.addStretch(1)
+
+        sim_close = QPushButton()
+        sim_close.setObjectName("IconButton")
+        sim_close.setFixedSize(32, 32)
+        sim_close.setIcon(svg_icon("x", PALETTE["text_secondary"], 16))
+        sim_close.setToolTip("Close (Esc)")
+        sim_close.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        sim_close.clicked.connect(self.dismiss_sheet)
+        sim_top.addWidget(sim_close)
+        sim_outer.addLayout(sim_top)
+
+        self._sim_title_lbl = QLabel("Similar Movies")
+        self._sim_title_lbl.setWordWrap(True)
+        self._sim_title_lbl.setStyleSheet(
+            f"font-family: '{DISPLAY_FONT}', sans-serif; font-size: 19px; "
+            f"font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+        )
+        sim_outer.addWidget(self._sim_title_lbl)
+
+        self._sim_sub_lbl = QLabel("")
+        self._sim_sub_lbl.setStyleSheet(
+            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
+        )
+        sim_outer.addWidget(self._sim_sub_lbl)
+
+        self._sim_scroll = QScrollArea()
+        self._sim_scroll.setWidgetResizable(True)
+        self._sim_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._sim_host = QWidget()
+        self._sim_host.setObjectName("SimilarListHost")
+        self._sim_host.setStyleSheet("QWidget#SimilarListHost { background: #161920; }")
+        self._sim_layout = QVBoxLayout(self._sim_host)
+        self._sim_layout.setContentsMargins(0, 4, 4, 24)
+        self._sim_layout.setSpacing(8)
+        self._sim_scroll.setWidget(self._sim_host)
+        sim_outer.addWidget(self._sim_scroll, 1)
+
+        self._sheet_stack.addWidget(similar_page)
+
     def sync_geometry(self) -> None:
         parent = self.parentWidget()
         if parent is None:
@@ -697,9 +880,24 @@ class MovieDetailSheet(QWidget):
     def current_film_id(self) -> str | None:
         return self._film.imdb_id if self._film else None
 
-    def open_film(self, film: Film, entry: WatchlistEntry | None = None, *, animate: bool = True) -> None:
+    def open_film(
+        self,
+        film: Film,
+        entry: WatchlistEntry | None = None,
+        *,
+        animate: bool = True,
+        reset_history: bool = True,
+    ) -> None:
         was_visible = self.isVisible()
+        if reset_history:
+            self._history_stack.clear()
         self._populate(film, entry)
+        self.history_back_btn.setVisible(bool(self._history_stack))
+        self._detail_scroll.verticalScrollBar().setValue(0)
+        if was_visible and self._sheet_stack.currentIndex() != 0:
+            self._sheet_stack.setCurrentIndexAnimated(0)
+        else:
+            self._sheet_stack.setCurrentIndex(0)
         self.sync_geometry()
         self.show()
         self.raise_()
@@ -716,6 +914,74 @@ class MovieDetailSheet(QWidget):
             self._slide_anim = anim
             anim.start()
             fade_in_widget(self._scrim, duration_ms=180, start_opacity=0.0)
+
+    def show_detail_view(self) -> None:
+        self._sheet_stack.setCurrentIndexAnimated(0)
+
+    def show_similar_films(
+        self,
+        seed_film: Film,
+        similar_films: list[Film],
+        poster_cache: dict[str, QImage] | None = None,
+    ) -> None:
+        """Display related movies cleanly inside the slide-over drawer."""
+        self._similar_cards.clear()
+        while self._sim_layout.count():
+            item = self._sim_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+
+        self._sim_title_lbl.setText(f"Similar to {seed_film.title}")
+        count = len(similar_films)
+        self._sim_sub_lbl.setText(
+            f"{count} related movie{'s' if count != 1 else ''} · click any to inspect"
+            if count
+            else "No related movies found in the current catalog."
+        )
+
+        if not similar_films:
+            empty = QLabel("Try updating your catalog or lowering minimum votes for more matches.")
+            empty.setWordWrap(True)
+            empty.setStyleSheet(
+                f"font-size: 13px; color: {PALETTE['text_muted']}; padding: 28px 6px; background: transparent;"
+            )
+            self._sim_layout.addWidget(empty)
+        else:
+            for cand in similar_films:
+                card = SimilarFilmItem(cand)
+                card.clicked.connect(self._on_similar_item_clicked)
+                if poster_cache and cand.imdb_id in poster_cache:
+                    card.set_poster_image(poster_cache[cand.imdb_id], animate=False)
+                self._sim_layout.addWidget(card)
+                self._similar_cards[cand.imdb_id] = card
+
+        self._sim_layout.addStretch(1)
+        self._sim_scroll.verticalScrollBar().setValue(0)
+        self._sheet_stack.setCurrentIndexAnimated(1)
+
+    def handle_escape(self) -> None:
+        if not self.isVisible():
+            return
+        if self._sheet_stack.currentIndex() == 1:
+            self.show_detail_view()
+        elif self._history_stack:
+            self._step_back_history()
+        else:
+            self.dismiss_sheet()
+
+    def _on_similar_item_clicked(self, chosen: Film) -> None:
+        if self._film is not None and self._film.imdb_id != chosen.imdb_id:
+            self._history_stack.append(self._film)
+        self.similar_film_selected.emit(chosen)
+
+    def _step_back_history(self) -> None:
+        if not self._history_stack:
+            return
+        prev = self._history_stack.pop()
+        self.similar_film_selected.emit(prev)
 
     def refresh_entry(self, film: Film, entry: WatchlistEntry | None) -> None:
         if self._film and self._film.imdb_id == film.imdb_id:
@@ -808,11 +1074,20 @@ class MovieDetailSheet(QWidget):
         )
 
     def set_poster_image(self, imdb_id: str, img: QImage, *, animate: bool = True) -> None:
-        if not self._film or self._film.imdb_id != imdb_id or img.isNull():
+        if img.isNull():
             return
-        self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 134, 198, radius=9))
-        if animate:
-            fade_in_widget(self.poster_lbl, duration_ms=180, start_opacity=0.35)
+        if self._film and self._film.imdb_id == imdb_id:
+            self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 134, 198, radius=9))
+            if animate:
+                fade_in_widget(self.poster_lbl, duration_ms=180, start_opacity=0.35)
+        sim_card = self._similar_cards.get(imdb_id)
+        if sim_card is not None:
+            from shiboken6 import isValid
+
+            if isValid(sim_card):
+                sim_card.set_poster_image(img, animate=animate)
+            else:
+                self._similar_cards.pop(imdb_id, None)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if not self._panel.geometry().contains(event.pos()):
@@ -859,9 +1134,7 @@ class MovieDetailSheet(QWidget):
 
     def _on_similar_click(self) -> None:
         if self._film:
-            film = self._film
-            self.dismiss_sheet()
-            self.find_similar_requested.emit(film)
+            self.find_similar_requested.emit(self._film)
 
     def _on_hide_click(self) -> None:
         if self._film:

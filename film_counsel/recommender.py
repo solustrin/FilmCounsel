@@ -85,7 +85,7 @@ class CounselEngine:
             max_runtime=preset.max_runtime,
             sort_by="counsel_score",
             order="desc",
-            limit=350,
+            limit=max(450, count * 6),
         )
         candidates = [
             f
@@ -105,7 +105,7 @@ class CounselEngine:
                 max_runtime=preset.max_runtime,
                 sort_by="counsel_score",
                 order="desc",
-                limit=250,
+                limit=max(350, count * 4),
             )
             seen = {f.imdb_id for f in candidates}
             for f in self.db.query_films(fallback_query):
@@ -207,7 +207,7 @@ class CounselEngine:
         while pool and len(picked) < count:
             best_idx = 0
             best_adj = -1e9
-            for i, (raw_s, cand) in enumerate(pool[:40]):
+            for i, (raw_s, cand) in enumerate(pool[:60]):
                 penalty = 0.0
                 if cand.genres:
                     penalty += primary_genre_counts[cand.genres[0]] * 0.28
@@ -246,7 +246,7 @@ class CounselEngine:
         weighted.sort(key=lambda x: x[0], reverse=True)
         return [f for _, f in weighted[: min(count, len(weighted))]]
 
-    def find_similar(self, seed_film: Film, count: int = 6) -> list[Film]:
+    def find_similar(self, seed_film: Film, count: int = 24) -> list[Film]:
         """Content-based similar films using genre Jaccard, director match, era, and runtime."""
         if not seed_film.genres:
             return []
@@ -256,7 +256,7 @@ class CounselEngine:
                 genre_match_all=False,
                 sort_by="counsel_score",
                 order="desc",
-                limit=250,
+                limit=max(450, count * 10),
             )
         )
         seed_set = set(seed_film.genres)

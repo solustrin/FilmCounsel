@@ -94,7 +94,11 @@ def test_find_similar_films(tmp_path: Path):
 
     seed = db.get_film("tt0111161")  # The Shawshank Redemption
     assert seed is not None
-    similar = engine.find_similar(seed, count=5)
-    assert len(similar) == 5
+    similar = engine.find_similar(seed, count=24)
+    assert len(similar) == 24
     assert all(f.imdb_id != seed.imdb_id for f in similar)
     assert all(f.match_reason for f in similar)
+
+    deep_picks = engine.recommend(preset_key="for_you", count=36)
+    assert len(deep_picks) == 36
+    assert len({f.imdb_id for f in deep_picks}) == 36

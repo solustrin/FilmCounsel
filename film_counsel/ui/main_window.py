@@ -54,6 +54,7 @@ from film_counsel.ui.animations import (
     CollapsiblePanel,
     SurpriseButton,
     ToastBanner,
+    animate_grid_refresh,
     fade_in_widget,
 )
 from film_counsel.ui.icons import svg_icon, svg_pixmap
@@ -115,6 +116,7 @@ class FilmCounselWindow(QMainWindow):
         self._active_cards: dict[str, list[CinemaTile | FilmRow]] = {}
         self._last_discover_films: list[Film] = []
         self._discover_limit = max(24, self.settings.default_result_limit)
+        self._counsel_limit = 36
         self._grid_columns = 5
         self._current_preset_key = "for_you"
         self._watchlist_tab = "to_watch"
@@ -123,7 +125,6 @@ class FilmCounselWindow(QMainWindow):
             self.settings.poster_size if self.settings.poster_size in POSTER_SIZES else "standard"
         )
         self._editing_taste = False
-        self._similar_mode_film: Film | None = None
         self._sync_running = False
 
         self.setWindowTitle(f"{__app_name__}")
@@ -151,6 +152,7 @@ class FilmCounselWindow(QMainWindow):
         self.detail_sheet.watchlist_save_requested.connect(self._on_watchlist_save)
         self.detail_sheet.watchlist_remove_requested.connect(self._on_watchlist_remove)
         self.detail_sheet.find_similar_requested.connect(self._on_find_similar)
+        self.detail_sheet.similar_film_selected.connect(self._on_similar_film_opened)
         self.detail_sheet.dismiss_requested.connect(self._on_dismiss_film)
 
         self.toast = ToastBanner(self)
@@ -201,7 +203,7 @@ class FilmCounselWindow(QMainWindow):
 
     def _handle_escape(self) -> None:
         if self.detail_sheet.isVisible():
-            self.detail_sheet.dismiss_sheet()
+            self.detail_sheet.handle_escape()
         elif self.genre_drawer.is_expanded():
             self._toggle_genres_panel()
         elif self.filters_drawer.is_expanded():
@@ -236,9 +238,10 @@ class FilmCounselWindow(QMainWindow):
                 show_reason=False,
                 use_poster_grid=True,
                 show_load_more=len(self._last_discover_films) >= self._discover_limit,
+                animate=False,
             )
         elif idx == 1 and self.counsel_stack.currentIndex() == 1:
-            self.refresh_counsel(shuffle=False)
+            self.refresh_counsel(shuffle=False, animate=False)
 
     # ------------------------------------------------------------------
     # Root Layout: Calm Top Bar + Full-Width Content Stack
@@ -727,15 +730,14 @@ class FilmCounselWindow(QMainWindow):
     def _apply_surprise_genre(self, genre: str) -> None:
         self._discover_limit = 30
         self.genre_bar.set_selected_genres((genre,))
-        fade_in_widget(self.discover_grid_host, duration_ms=220, start_opacity=0.2)
         self._log_current_discover_session()
         self.toast.show_message(f"Exploring {genre}")
 
     def _load_more_discover(self) -> None:
         self._discover_limit += 30
-        self.refresh_discover(log_session=False)
+        self.refresh_discover(log_session=False, animate=False)
 
-    def refresh_discover(self, log_session: bool = False) -> None:
+    def refresh_discover(self, log_session: bool = False, *, animate: bool = True) -> None:
         min_r = float(self.min_rating_combo.currentData() or 0.0)
         max_rt = int(self.max_runtime_combo.currentData() or 0)
         selected_lang = str(self.lang_combo.currentData() or "")
@@ -766,6 +768,7 @@ class FilmCounselWindow(QMainWindow):
             show_reason=False,
             use_poster_grid=(self._view_mode == "grid"),
             show_load_more=has_more,
+            animate=animate,
         )
         if log_session and films:
             self.db.log_history(
@@ -864,7 +867,7 @@ class FilmCounselWindow(QMainWindow):
         self.counsel_lang_combo.addItem("Any Language", "")
         for lang in SUPPORTED_LANGUAGES:
             self.counsel_lang_combo.addItem(lang, lang)
-        self.counsel_lang_combo.currentIndexChanged.connect(lambda _: self.refresh_counsel())
+        self.counsel_lang_combo.currentIndexChanged.connect(lambda _: self._on_counsel_filter_changed())
         mood_row.addWidget(self.counsel_lang_combo)
 
         self.counsel_genre_combo = QComboBox()
@@ -872,7 +875,7 @@ class FilmCounselWindow(QMainWindow):
         self.counsel_genre_combo.addItem("Any Genre", "")
         for g in ALL_GENRES:
             self.counsel_genre_combo.addItem(g, g)
-        self.counsel_genre_combo.currentIndexChanged.connect(lambda _: self.refresh_counsel())
+        self.counsel_genre_combo.currentIndexChanged.connect(lambda _: self._on_counsel_filter_changed())
         mood_row.addWidget(self.counsel_genre_combo)
         u_layout.addLayout(mood_row)
 
@@ -892,35 +895,33 @@ class FilmCounselWindow(QMainWindow):
 
     def _toggle_edit_taste(self) -> None:
         self._editing_taste = not self._editing_taste
-        self._similar_mode_film = None
         self.refresh_counsel()
 
     def _on_taste_profile_saved(self, profile: TasteProfile) -> None:
         self.settings.set_taste_profile(profile)
         self.settings.save(self.data_dir)
         self._editing_taste = False
-        self._similar_mode_film = None
+        self._counsel_limit = 36
         self.refresh_counsel(shuffle=False)
         self.toast.show_message("Taste saved — For You unlocked")
 
-    def _select_preset(self, preset_key: str) -> None:
-        self._current_preset_key = preset_key
-        self._similar_mode_film = None
+    def _on_counsel_filter_changed(self) -> None:
+        self._counsel_limit = 36
         self.refresh_counsel(shuffle=False)
 
-    def refresh_counsel(self, shuffle: bool = False) -> None:
+    def _load_more_counsel(self) -> None:
+        self._counsel_limit += 24
+        self.refresh_counsel(shuffle=False, animate=False)
+
+    def _select_preset(self, preset_key: str) -> None:
+        self._current_preset_key = preset_key
+        self._counsel_limit = 36
+        self.refresh_counsel(shuffle=False)
+
+    def refresh_counsel(self, shuffle: bool = False, *, animate: bool = True) -> None:
         profile = self.settings.get_taste_profile()
         status = self.engine.calibration_status(profile)
         is_ready = bool(status["ready"])
-
-        if self._similar_mode_film is not None:
-            seed = self._similar_mode_film
-            similar = self.engine.find_similar(seed, count=15)
-            self.counsel_stack.setCurrentIndexAnimated(1)
-            self.counsel_title.setText(f"Similar to {seed.title}")
-            self.counsel_tagline.setText("Movies sharing genre, era, or direction.")
-            self._populate_film_grid(self.counsel_grid, similar, show_reason=True, use_poster_grid=True)
-            return
 
         if not is_ready or self._editing_taste:
             self.calibration_view.load_state(
@@ -949,28 +950,49 @@ class FilmCounselWindow(QMainWindow):
         genres = (selected_genre,) if selected_genre else ()
         lang_sel = str(self.counsel_lang_combo.currentData())
         lang_override = profile.preferred_language if lang_sel == "__profile__" else lang_sel
-        picks = self.engine.recommend(
+        fetched = self.engine.recommend(
             preset_key=self._current_preset_key,
             genres=genres,
             language=lang_override,
-            count=15,
+            count=self._counsel_limit + 1,
             shuffle_variety=shuffle,
             taste_profile=profile,
             require_calibration=True,
         )
-        self._populate_film_grid(self.counsel_grid, picks, show_reason=True, use_poster_grid=True)
+        has_more = len(fetched) > self._counsel_limit
+        picks = fetched[: self._counsel_limit]
+        self._populate_film_grid(
+            self.counsel_grid,
+            picks,
+            show_reason=True,
+            use_poster_grid=True,
+            show_load_more=has_more,
+            load_more_cb=self._load_more_counsel,
+            load_more_label="Load More Picks",
+            animate=animate,
+        )
 
     def _on_find_similar(self, seed_film: Film) -> None:
-        self._similar_mode_film = seed_film
-        self._editing_taste = False
-        self.stack.setCurrentIndexAnimated(1)
-        for i, btn in enumerate(self._nav_buttons):
-            active = i == 1
-            btn.setProperty("active", active)
-            btn.setIcon(svg_icon(self._nav_specs[i][1], PALETTE["gold"] if active else PALETTE["text_secondary"], 15))
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-        self.refresh_counsel()
+        similar = self.engine.find_similar(seed_film, count=30)
+        self.detail_sheet.show_similar_films(seed_film, similar, poster_cache=self._poster_cache)
+
+        missing: list[Film] = []
+        for cand in similar:
+            if cand.imdb_id in self._poster_cache:
+                continue
+            if cand.poster_url:
+                self._queue_poster_fetch(cand.imdb_id, cand.poster_url)
+            elif (
+                self.settings.enable_online_enrichment
+                and cand.imdb_id not in self._enrich_attempted
+                and cand.imdb_id not in self._enrich_inflight
+            ):
+                missing.append(cand)
+        if missing:
+            self._queue_background_enrichment(missing, priority=True, cover_only=True)
+
+    def _on_similar_film_opened(self, film: Film) -> None:
+        self._open_film_detail(film, reset_history=False)
 
     # ------------------------------------------------------------------
     # Page 2: Watchlist & History (Unified Personal Library)
@@ -1897,7 +1919,10 @@ class FilmCounselWindow(QMainWindow):
         show_reason: bool,
         use_poster_grid: bool = True,
         show_load_more: bool = False,
+        load_more_cb=None,
+        load_more_label: str = "Load More Movies",
         empty_message: str = "No movies matched those filters.",
+        animate: bool = True,
     ) -> None:
         self._clear_layout(grid)
         self._prune_dead_card_refs()
@@ -1907,6 +1932,8 @@ class FilmCounselWindow(QMainWindow):
         for col in range(8):
             grid.setColumnStretch(col, 1 if col < columns else 0)
 
+        host = grid.parentWidget()
+
         if not films:
             empty = QLabel(empty_message)
             empty.setWordWrap(True)
@@ -1915,11 +1942,12 @@ class FilmCounselWindow(QMainWindow):
                 f"color: {PALETTE['text_muted']}; font-size: 14px; padding: 64px 20px; background: transparent;"
             )
             grid.addWidget(empty, 0, 0, 1, columns)
+            if animate and self.settings.enable_animations and host is not None and host.isVisible():
+                animate_grid_refresh(host, duration_ms=200, rise_px=10)
             return
 
         wl_map = self.db.get_watchlist_map()
         missing_covers: list[Film] = []
-        card_cls = CinemaTile if use_poster_grid else FilmRow
 
         for idx, film in enumerate(films):
             entry = wl_map.get(film.imdb_id)
@@ -1961,12 +1989,12 @@ class FilmCounselWindow(QMainWindow):
         if show_load_more:
             more_wrap = QHBoxLayout()
             more_wrap.addStretch(1)
-            more_btn = QPushButton("Load More Movies")
+            more_btn = QPushButton(load_more_label)
             more_btn.setObjectName("SoftButton")
             more_btn.setFixedHeight(38)
             more_btn.setMinimumWidth(200)
             more_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            more_btn.clicked.connect(self._load_more_discover)
+            more_btn.clicked.connect(load_more_cb or self._load_more_discover)
             more_wrap.addWidget(more_btn)
             more_wrap.addStretch(1)
             more_host = QWidget()
@@ -1976,13 +2004,16 @@ class FilmCounselWindow(QMainWindow):
 
         grid.setRowStretch(next_row, 1)
 
+        if animate and self.settings.enable_animations and host is not None and host.isVisible():
+            animate_grid_refresh(host, duration_ms=210, rise_px=12)
+
         if missing_covers:
             self._queue_background_enrichment(missing_covers, replace_pending=True)
 
-    def _open_film_detail(self, film: Film) -> None:
+    def _open_film_detail(self, film: Film, *, reset_history: bool = True) -> None:
         fresh = self.db.get_film(film.imdb_id) or film
         entry = self.db.get_watchlist_map().get(fresh.imdb_id)
-        self.detail_sheet.open_film(fresh, entry, animate=True)
+        self.detail_sheet.open_film(fresh, entry, animate=True, reset_history=reset_history)
 
         if fresh.imdb_id in self._poster_cache:
             self.detail_sheet.set_poster_image(fresh.imdb_id, self._poster_cache[fresh.imdb_id], animate=False)

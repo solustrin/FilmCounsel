@@ -5,7 +5,16 @@ from __future__ import annotations
 import random
 import time
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap, QTransform
 from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QPushButton, QStackedWidget, QWidget
 
@@ -17,6 +26,13 @@ def fade_in_widget(
     start_opacity: float = 0.0,
 ) -> QPropertyAnimation:
     """Smoothly fade a widget in and detach the graphics effect cleanly when done."""
+    prev = getattr(widget, "_active_fade_anim", None)
+    if prev is not None:
+        try:
+            prev.stop()
+        except RuntimeError:
+            pass
+
     effect = QGraphicsOpacityEffect(widget)
     effect.setOpacity(start_opacity)
     widget.setGraphicsEffect(effect)
@@ -30,12 +46,83 @@ def fade_in_widget(
     def _cleanup() -> None:
         if widget.graphicsEffect() is effect:
             widget.setGraphicsEffect(None)
+        if getattr(widget, "_active_fade_anim", None) is anim:
+            widget._active_fade_anim = None  # type: ignore[attr-defined]
 
     anim.finished.connect(_cleanup)
-    # Keep reference alive on widget until finished
     widget._active_fade_anim = anim  # type: ignore[attr-defined]
     anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
     return anim
+
+
+def animate_grid_refresh(
+    host: QWidget,
+    *,
+    duration_ms: int = 210,
+    rise_px: int = 12,
+) -> None:
+    """Smoothly fade and glide a movie grid container upward when filters/categories change."""
+    prev_group = getattr(host, "_active_refresh_anim", None)
+    if prev_group is not None:
+        try:
+            prev_group.stop()
+        except RuntimeError:
+            pass
+        host._active_refresh_anim = None  # type: ignore[attr-defined]
+
+    layout = host.layout()
+    if not hasattr(host, "_base_refresh_margins") and layout is not None:
+        m = layout.contentsMargins()
+        host._base_refresh_margins = (m.left(), m.top(), m.right(), m.bottom())  # type: ignore[attr-defined]
+
+    base_margins = getattr(host, "_base_refresh_margins", None)
+    if layout is not None and base_margins is not None:
+        layout.setContentsMargins(*base_margins)
+
+    effect = QGraphicsOpacityEffect(host)
+    effect.setOpacity(0.14)
+    host.setGraphicsEffect(effect)
+
+    group = QParallelAnimationGroup(host)
+
+    fade = QPropertyAnimation(effect, b"opacity", group)
+    fade.setDuration(duration_ms)
+    fade.setStartValue(0.14)
+    fade.setEndValue(1.0)
+    fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+    group.addAnimation(fade)
+
+    if layout is not None and base_margins is not None and rise_px > 0:
+        left, top, right, bottom = base_margins
+        rise = QVariantAnimation(group)
+        rise.setDuration(duration_ms)
+        rise.setStartValue(top + rise_px)
+        rise.setEndValue(top)
+        rise.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        def _apply_top(val: object) -> None:
+            try:
+                layout.setContentsMargins(left, int(val), right, bottom)
+            except (RuntimeError, TypeError, ValueError):
+                pass
+
+        rise.valueChanged.connect(_apply_top)
+        group.addAnimation(rise)
+
+    def _cleanup() -> None:
+        if host.graphicsEffect() is effect:
+            host.setGraphicsEffect(None)
+        if layout is not None and base_margins is not None:
+            try:
+                layout.setContentsMargins(*base_margins)
+            except RuntimeError:
+                pass
+        if getattr(host, "_active_refresh_anim", None) is group:
+            host._active_refresh_anim = None  # type: ignore[attr-defined]
+
+    group.finished.connect(_cleanup)
+    host._active_refresh_anim = group  # type: ignore[attr-defined]
+    group.start(QParallelAnimationGroup.DeletionPolicy.DeleteWhenStopped)
 
 
 class AnimatedStackedWidget(QStackedWidget):

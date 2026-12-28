@@ -126,6 +126,7 @@ _SVG_PATHS: dict[str, str] = {
     ),
     "chevron-down": '<polyline points="6 9 12 15 18 9"/>',
     "chevron-up": '<polyline points="18 15 12 9 6 15"/>',
+    "arrow-left": '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
     "refresh": (
         '<polyline points="23 4 23 10 17 10"/>'
         '<polyline points="1 20 1 14 7 14"/>'
