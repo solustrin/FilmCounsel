@@ -315,15 +315,18 @@ class FilmCounselWindow(QMainWindow):
 
         row.addStretch(1)
 
-        # Subtle background catalog sync indicator pill (only shown while updating)
+        # Compact vertically-centered catalog sync pill (only shown while updating)
         self.top_sync_pill = QLabel("")
         self.top_sync_pill.setVisible(False)
+        self.top_sync_pill.setFixedHeight(26)
+        self.top_sync_pill.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.top_sync_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.top_sync_pill.setStyleSheet(
-            f"font-size: 11.5px; font-weight: 600; color: {PALETTE['gold']}; "
+            f"font-size: 11px; font-weight: 600; color: {PALETTE['gold']}; "
             f"background: {PALETTE['gold_soft']}; border: 1px solid rgba(216, 170, 98, 0.35); "
-            "border-radius: 13px; padding: 4px 12px;"
+            "border-radius: 13px; padding: 0px 11px;"
         )
-        row.addWidget(self.top_sync_pill)
+        row.addWidget(self.top_sync_pill, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Right-aligned pill Search bar (dynamically sizeable when window shrinks)
         self.search_input = QLineEdit()

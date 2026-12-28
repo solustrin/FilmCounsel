@@ -209,7 +209,7 @@ class CinemaTile(QFrame):
         text_col.addWidget(title_lbl)
 
         sub_parts = [str(film.year) if film.year else "N/A", film.formatted_runtime]
-        if film.language and film.language != "English":
+        if film.language:
             sub_parts.append(film.language)
         sub_font = QFont(UI_FONT)
         sub_font.setPixelSize(12)
@@ -328,6 +328,8 @@ class FilmRow(QFrame):
         body.addWidget(title_lbl)
 
         meta_parts = [str(film.year) if film.year else "N/A", film.formatted_runtime]
+        if film.language:
+            meta_parts.append(film.language)
         if film.genres:
             meta_parts.append(", ".join(film.genres[:3]))
         if film.director:
