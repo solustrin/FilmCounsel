@@ -1,0 +1,71 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows Executable
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller
+
+      - name: Run test suite
+        run: pytest -v
+
+      - name: Build FilmCounsel.exe
+        run: python scripts/build_exe.py
+
+      - name: Verify executable exists
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/FilmCounsel.exe"
+          Write-Host "Built $($exe.Name) ($([math]::Round($exe.Length / 1MB, 1)) MB)"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FilmCounsel-windows-x64
+          path: dist/FilmCounsel.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Film Counsel ${{ github.ref_name }}
+          generate_release_notes: false
+          body: |
+            ## Film Counsel ${{ github.ref_name }}
+
+            A movie recommendation and discovery program.
+
+            ### Downloads
+            - **Windows (`FilmCounsel.exe`)** — Download and run directly, no installation required.
+
+            ### Highlights
+            - **Discover** — Browse and filter thousands of movies across 26 genres by language, rating, runtime, and sort order, plus an animated Surprise picker.
+            - **For You** — Personal recommendations tuned to your saved movies, star ratings, and quick taste setup.
+            - **Similar Movies & Detail Sheet** — Click any poster to view its synopsis, rate it, save notes, and jump to related movies.
+            - **Watchlist & History** — Track movies to watch or mark as watched, import legacy `watchlist.txt` files, and export to Markdown or CSV.
+            - **Customizable Interface** — Accent themes, poster sizing, default language, automatic poster downloads, and catalog controls.
+          files: |
+            dist/FilmCounsel.exe

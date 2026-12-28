@@ -24,7 +24,13 @@
 
 ---
 
-## Quick Start
+## Download
+
+Download the latest Windows executable from the **[Releases](https://github.com/solustrin/FilmCounsel/releases/latest)** page and run `FilmCounsel.exe` — no installation required.
+
+---
+
+## Running from Source
 
 ```bash
 git clone https://github.com/solustrin/FilmCounsel.git

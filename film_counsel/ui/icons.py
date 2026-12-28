@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from film_counsel.config import get_assets_dir
+from film_counsel.config import get_app_data_dir, get_assets_dir
 
 # Minimalist 24x24 geometric vector paths (stroke-based, rounded joins/caps)
 _SVG_PATHS: dict[str, str] = {
@@ -201,8 +202,15 @@ def svg_icon(name: str, color: str = "#EAE6DF", size: int = 16, stroke_width: fl
 
 def ensure_qss_control_svgs() -> dict[str, str]:
     """Ensure crisp SVG files exist on disk for QSS `url(...)` rules (dropdowns & checkboxes)."""
-    icons_dir = get_assets_dir() / "icons"
-    icons_dir.mkdir(parents=True, exist_ok=True)
+    if getattr(sys, "frozen", False):
+        icons_dir = get_app_data_dir() / "icons"
+    else:
+        icons_dir = get_assets_dir() / "icons"
+    try:
+        icons_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        icons_dir = get_app_data_dir() / "icons"
+        icons_dir.mkdir(parents=True, exist_ok=True)
 
     specs = {
         "chevron_down": ("chevron-down", "#A8AEBC", 2.2),
@@ -215,7 +223,12 @@ def ensure_qss_control_svgs() -> dict[str, str]:
     for key, (svg_name, color, sw) in specs.items():
         file_path = icons_dir / f"{key}.svg"
         content = build_svg_markup(svg_name, color=color, stroke_width=sw)
-        if not file_path.exists() or file_path.read_text(encoding="utf-8") != content:
-            file_path.write_text(content, encoding="utf-8")
+        try:
+            if not file_path.exists() or file_path.read_text(encoding="utf-8") != content:
+                file_path.write_text(content, encoding="utf-8")
+        except OSError:
+            fallback = get_assets_dir() / "icons" / f"{key}.svg"
+            if fallback.exists():
+                file_path = fallback
         paths[key] = file_path.as_posix()
     return paths

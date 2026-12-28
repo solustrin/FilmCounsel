@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -29,7 +30,16 @@ def get_app_data_dir() -> Path:
 
 
 def get_assets_dir() -> Path:
-    """Locate bundled visual assets directory."""
+    """Locate bundled visual assets directory (works both from source and PyInstaller .exe)."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            bundled = Path(meipass) / "assets"
+            if bundled.exists():
+                return bundled
+        exe_assets = Path(sys.executable).resolve().parent / "assets"
+        if exe_assets.exists():
+            return exe_assets
     package_root = Path(__file__).resolve().parent.parent
     return package_root / "assets"
 

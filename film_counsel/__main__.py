@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
+import os
 import sys
 from pathlib import Path
 
 from film_counsel import __app_name__, __version__
-from film_counsel.config import AppSettings, get_app_data_dir
+from film_counsel.config import AppSettings, get_app_data_dir, get_assets_dir
 
 
 def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
+    if os.name == "nt":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("solustrin.FilmCounsel.1")
+        except Exception:
+            pass
+
     from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from film_counsel.database import FilmDatabase
@@ -26,6 +35,11 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+    icon_path = get_assets_dir() / "logo.ico"
+    if not icon_path.exists():
+        icon_path = get_assets_dir() / "logo.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     load_custom_fonts(app)
 
     root = data_dir or get_app_data_dir()
@@ -95,7 +109,7 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="film-counsel",
-        description="Film Counsel — Python movie discovery and recommendation app.",
+        description="Film Counsel — A movie recommendation and discovery program.",
     )
     parser.add_argument("--cli", action="store_true", help="Launch interactive terminal mode.")
     parser.add_argument("--no-splash", action="store_true", help="Skip the startup splash screen.")
