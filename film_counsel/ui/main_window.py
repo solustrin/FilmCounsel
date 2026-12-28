@@ -7,9 +7,10 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QAction, QCursor, QIcon, QImage, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QSize, Qt, QThreadPool, QTimer, QUrl
+from PySide6.QtGui import QAction, QCursor, QDesktopServices, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -56,8 +57,9 @@ from film_counsel.ui.animations import (
     fade_in_widget,
 )
 from film_counsel.ui.icons import svg_icon, svg_pixmap
-from film_counsel.ui.theme import PALETTE
+from film_counsel.ui.theme import ACCENT_THEMES, PALETTE, build_stylesheet
 from film_counsel.ui.widgets import (
+    POSTER_SIZES,
     CinemaTile,
     FilmRow,
     GenrePillBar,
@@ -112,11 +114,14 @@ class FilmCounselWindow(QMainWindow):
 
         self._active_cards: dict[str, list[CinemaTile | FilmRow]] = {}
         self._last_discover_films: list[Film] = []
-        self._discover_limit = 30
+        self._discover_limit = max(24, self.settings.default_result_limit)
         self._grid_columns = 5
         self._current_preset_key = "for_you"
         self._watchlist_tab = "to_watch"
         self._view_mode = self.settings.view_mode if self.settings.view_mode in ("grid", "list") else "grid"
+        self._poster_size = (
+            self.settings.poster_size if self.settings.poster_size in POSTER_SIZES else "standard"
+        )
         self._editing_taste = False
         self._similar_mode_film: Film | None = None
         self._sync_running = False
@@ -152,6 +157,7 @@ class FilmCounselWindow(QMainWindow):
         self._setup_shortcuts()
 
         self._switch_page(0)
+        self._apply_startup_defaults_to_discover()
         self.refresh_discover(log_session=False)
         self.refresh_counsel()
         self.refresh_watchlist()
@@ -161,8 +167,23 @@ class FilmCounselWindow(QMainWindow):
         if self._needs_initial_full_sync():
             QTimer.singleShot(500, self._start_imdb_sync)
 
+    def _apply_startup_defaults_to_discover(self) -> None:
+        if self.settings.default_language:
+            idx = self.lang_combo.findData(self.settings.default_language)
+            if idx >= 0:
+                self.lang_combo.blockSignals(True)
+                self.lang_combo.setCurrentIndex(idx)
+                self.lang_combo.blockSignals(False)
+        for i in range(self.sort_combo.count()):
+            data = self.sort_combo.itemData(i)
+            if isinstance(data, tuple) and data == (self.settings.default_sort, self.settings.default_order):
+                self.sort_combo.blockSignals(True)
+                self.sort_combo.setCurrentIndex(i)
+                self.sort_combo.blockSignals(False)
+                break
+
     def _needs_initial_full_sync(self) -> bool:
-        if not self.settings.enable_online_enrichment:
+        if not self.settings.enable_online_enrichment or not self.settings.auto_sync_on_startup:
             return False
         schema = self.db.get_meta("catalog_sync_schema", "")
         return schema != CATALOG_SYNC_SCHEMA_VERSION or self.db.film_count() < 1000
@@ -189,8 +210,9 @@ class FilmCounselWindow(QMainWindow):
             self.search_input.clear()
 
     def _compute_poster_columns(self) -> int:
+        poster_w = POSTER_SIZES.get(self._poster_size, POSTER_SIZES["standard"])[0]
         usable = max(620, self.width() - 88)
-        return max(3, min(8, usable // 214))
+        return max(3, min(8, usable // (poster_w + 22)))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -319,7 +341,10 @@ class FilmCounselWindow(QMainWindow):
         return bar
 
     def _switch_page(self, index: int) -> None:
-        self.stack.setCurrentIndexAnimated(index)
+        if self.settings.enable_animations:
+            self.stack.setCurrentIndexAnimated(index)
+        else:
+            self.stack.setCurrentIndex(index)
         for i, btn in enumerate(self._nav_buttons):
             active = i == index
             btn.setProperty("active", active)
@@ -1144,8 +1169,67 @@ class FilmCounselWindow(QMainWindow):
                 self.toast.show_message("Exported watchlist to CSV")
 
     # ------------------------------------------------------------------
-    # Page 3: Settings (Centered, Minimal, Zero Clutter)
+    # Page 3: Settings (Full, Spacious 2-Column Control Center)
     # ------------------------------------------------------------------
+    @staticmethod
+    def _settings_card(title: str, icon_name: str, subtitle: str = "") -> tuple[QFrame, QVBoxLayout]:
+        card = QFrame()
+        card.setObjectName("PanelBox")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(22, 20, 22, 20)
+        v.setSpacing(12)
+
+        head = QHBoxLayout()
+        head.setSpacing(9)
+        ic = QLabel()
+        ic.setStyleSheet("background: transparent;")
+        ic.setPixmap(svg_pixmap(icon_name, PALETTE["gold"], 17))
+        head.addWidget(ic)
+
+        lbl = QLabel(title)
+        lbl.setStyleSheet(
+            f"font-size: 15.5px; font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+        )
+        head.addWidget(lbl, 1)
+        v.addLayout(head)
+
+        if subtitle:
+            sub = QLabel(subtitle)
+            sub.setWordWrap(True)
+            sub.setStyleSheet(
+                f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;"
+            )
+            v.addWidget(sub)
+
+        return card, v
+
+    @staticmethod
+    def _stat_tile(caption: str) -> tuple[QFrame, QLabel]:
+        box = QFrame()
+        box.setMinimumHeight(68)
+        box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        box.setStyleSheet(
+            f"QFrame {{ background-color: {PALETTE['bg']}; "
+            f"border: 1px solid {PALETTE['border']}; border-radius: 11px; }}"
+        )
+        col = QVBoxLayout(box)
+        col.setContentsMargins(10, 10, 10, 10)
+        col.setSpacing(3)
+        val = QLabel("—")
+        val.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        val.setStyleSheet(
+            f"font-size: 18px; font-weight: 800; color: {PALETTE['text']}; background: transparent; border: none;"
+        )
+        cap = QLabel(caption.upper())
+        cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        cap.setStyleSheet(
+            f"font-size: 10px; font-weight: 700; color: {PALETTE['text_muted']}; "
+            "letter-spacing: 1.1px; background: transparent; border: none;"
+        )
+        col.addWidget(val)
+        col.addWidget(cap)
+        return box, val
+
     def _build_settings_page(self) -> QWidget:
         page = QWidget()
         outer = QVBoxLayout(page)
@@ -1158,152 +1242,564 @@ class FilmCounselWindow(QMainWindow):
 
         center_wrap = QWidget()
         center_row = QHBoxLayout(center_wrap)
-        center_row.setContentsMargins(24, 24, 24, 36)
+        center_row.setContentsMargins(36, 24, 36, 40)
         center_row.addStretch(1)
 
-        col = QWidget()
-        col.setMaximumWidth(680)
-        col.setMinimumWidth(520)
-        layout = QVBoxLayout(col)
+        root_col = QWidget()
+        root_col.setMaximumWidth(1080)
+        root_col.setMinimumWidth(820)
+        root_col.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(root_col)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-        center_row.addWidget(col)
+        layout.setSpacing(18)
+        center_row.addWidget(root_col, 12)
         center_row.addStretch(1)
         scroll.setWidget(center_wrap)
 
+        # Page Header
+        head_row = QHBoxLayout()
+        h_text = QVBoxLayout()
+        h_text.setSpacing(2)
         title = QLabel("Settings")
         title.setObjectName("PageTitle")
-        sub = QLabel(f"Film Counsel v{__version__}  ·  Catalog, posters, and storage preferences.")
+        sub = QLabel(
+            f"Customize how Film Counsel looks, filters movies, and manages your local library."
+        )
         sub.setObjectName("PageSubtitle")
-        layout.addWidget(title)
-        layout.addWidget(sub)
+        h_text.addWidget(title)
+        h_text.addWidget(sub)
+        head_row.addLayout(h_text, 1)
 
-        # Catalog Card
-        sync_box = QFrame()
-        sync_box.setObjectName("PanelBox")
-        sy = QVBoxLayout(sync_box)
-        sy.setContentsMargins(22, 18, 22, 20)
-        sy.setSpacing(12)
+        reset_all_btn = QPushButton("Reset Defaults")
+        reset_all_btn.setObjectName("SoftButton")
+        reset_all_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
+        reset_all_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        reset_all_btn.clicked.connect(self._reset_all_settings)
+        head_row.addWidget(reset_all_btn)
+        layout.addLayout(head_row)
 
-        h1 = QLabel("MOVIE CATALOG")
-        h1.setObjectName("SectionHeading")
-        sy.addWidget(h1)
+        # 2-Column Balanced Settings Grid
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(18)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        # ---- Card 1: Appearance & Display ----
+        app_card, app_v = self._settings_card(
+            "Appearance & Display",
+            "palette",
+            "Tune accent color, poster density, and startup motion.",
+        )
+
+        # Accent Theme Swatch Pills
+        acc_lbl = QLabel("ACCENT COLOR")
+        acc_lbl.setObjectName("SectionHeading")
+        app_v.addWidget(acc_lbl)
+
+        acc_row = QHBoxLayout()
+        acc_row.setSpacing(8)
+        self._accent_group = QButtonGroup(self)
+        self._accent_group.setExclusive(True)
+        for key, (name, hex_c, _hov, _soft) in ACCENT_THEMES.items():
+            btn = QPushButton(name.split()[-1])
+            btn.setObjectName("GenrePill")
+            btn.setCheckable(True)
+            btn.setChecked(self.settings.accent_theme == key)
+            btn.setProperty("accent_key", key)
+            btn.setToolTip(name)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.clicked.connect(lambda _=False, k=key: self._on_accent_changed(k))
+            self._accent_group.addButton(btn)
+            acc_row.addWidget(btn)
+        acc_row.addStretch(1)
+        app_v.addLayout(acc_row)
+
+        # Poster Size + Default View
+        disp_row = QHBoxLayout()
+        disp_row.setSpacing(10)
+
+        ps_col = QVBoxLayout()
+        ps_col.setSpacing(5)
+        ps_h = QLabel("POSTER SIZE")
+        ps_h.setObjectName("SectionHeading")
+        self.cfg_poster_size = QComboBox()
+        for label, key in (("Compact", "compact"), ("Standard", "standard"), ("Large", "large")):
+            self.cfg_poster_size.addItem(label, key)
+        idx_ps = self.cfg_poster_size.findData(self._poster_size)
+        if idx_ps >= 0:
+            self.cfg_poster_size.setCurrentIndex(idx_ps)
+        self.cfg_poster_size.currentIndexChanged.connect(self._on_poster_size_changed)
+        ps_col.addWidget(ps_h)
+        ps_col.addWidget(self.cfg_poster_size)
+        disp_row.addLayout(ps_col, 1)
+
+        vm_col = QVBoxLayout()
+        vm_col.setSpacing(5)
+        vm_h = QLabel("DEFAULT VIEW")
+        vm_h.setObjectName("SectionHeading")
+        self.cfg_view_mode = QComboBox()
+        self.cfg_view_mode.addItem("Poster Grid", "grid")
+        self.cfg_view_mode.addItem("List View", "list")
+        self.cfg_view_mode.setCurrentIndex(1 if self._view_mode == "list" else 0)
+        self.cfg_view_mode.currentIndexChanged.connect(self._on_default_view_changed)
+        vm_col.addWidget(vm_h)
+        vm_col.addWidget(self.cfg_view_mode)
+        disp_row.addLayout(vm_col, 1)
+        app_v.addLayout(disp_row)
+
+        self.cfg_splash_chk = QCheckBox("Show animated logo splash screen on startup")
+        self.cfg_splash_chk.setChecked(self.settings.show_splash)
+        self.cfg_splash_chk.toggled.connect(self._on_quick_toggle_saved)
+        app_v.addWidget(self.cfg_splash_chk)
+
+        self.cfg_anim_chk = QCheckBox("Enable smooth page && poster fade animations")
+        self.cfg_anim_chk.setChecked(self.settings.enable_animations)
+        self.cfg_anim_chk.toggled.connect(self._on_quick_toggle_saved)
+        app_v.addWidget(self.cfg_anim_chk)
+        app_v.addStretch(1)
+        grid.addWidget(app_card, 0, 0)
+
+        # ---- Card 2: Discovery & Taste ----
+        disc_card, disc_v = self._settings_card(
+            "Discovery & Taste",
+            "sparkles",
+            "Set your default language, sorting preference, and For You calibration.",
+        )
+
+        lang_sort_row = QHBoxLayout()
+        lang_sort_row.setSpacing(10)
+
+        dl_col = QVBoxLayout()
+        dl_col.setSpacing(5)
+        dl_h = QLabel("DEFAULT LANGUAGE")
+        dl_h.setObjectName("SectionHeading")
+        self.cfg_default_lang = QComboBox()
+        self.cfg_default_lang.addItem("Any Language", "")
+        for lang in SUPPORTED_LANGUAGES:
+            self.cfg_default_lang.addItem(lang, lang)
+        idx_dl = self.cfg_default_lang.findData(self.settings.default_language)
+        if idx_dl >= 0:
+            self.cfg_default_lang.setCurrentIndex(idx_dl)
+        self.cfg_default_lang.currentIndexChanged.connect(self._on_discovery_prefs_changed)
+        dl_col.addWidget(dl_h)
+        dl_col.addWidget(self.cfg_default_lang)
+        lang_sort_row.addLayout(dl_col, 1)
+
+        ds_col = QVBoxLayout()
+        ds_col.setSpacing(5)
+        ds_h = QLabel("DEFAULT SORT")
+        ds_h.setObjectName("SectionHeading")
+        self.cfg_default_sort = QComboBox()
+        for label, payload in (
+            ("Top Picks", ("counsel_score", "desc")),
+            ("Highest Rated", ("rating", "desc")),
+            ("Most Popular", ("votes", "desc")),
+            ("Newest", ("year", "desc")),
+            ("Classics", ("year", "asc")),
+            ("Shortest", ("runtime", "asc")),
+            ("Title (A-Z)", ("title", "asc")),
+        ):
+            self.cfg_default_sort.addItem(label, payload)
+        for i in range(self.cfg_default_sort.count()):
+            if self.cfg_default_sort.itemData(i) == (self.settings.default_sort, self.settings.default_order):
+                self.cfg_default_sort.setCurrentIndex(i)
+                break
+        self.cfg_default_sort.currentIndexChanged.connect(self._on_discovery_prefs_changed)
+        ds_col.addWidget(ds_h)
+        ds_col.addWidget(self.cfg_default_sort)
+        lang_sort_row.addLayout(ds_col, 1)
+        disc_v.addLayout(lang_sort_row)
+
+        per_row = QHBoxLayout()
+        per_lbl = QLabel("Movies loaded per page:")
+        per_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
+        self.cfg_per_page = QComboBox()
+        for n in (24, 30, 48, 60):
+            self.cfg_per_page.addItem(f"{n} movies", n)
+        idx_pp = self.cfg_per_page.findData(self.settings.default_result_limit)
+        if idx_pp >= 0:
+            self.cfg_per_page.setCurrentIndex(idx_pp)
+        self.cfg_per_page.currentIndexChanged.connect(self._on_discovery_prefs_changed)
+        per_row.addWidget(per_lbl, 1)
+        per_row.addWidget(self.cfg_per_page)
+        disc_v.addLayout(per_row)
+
+        taste_row = QHBoxLayout()
+        taste_row.setSpacing(8)
+        edit_taste_btn = QPushButton("Edit Taste Profile")
+        edit_taste_btn.setObjectName("SoftButton")
+        edit_taste_btn.setIcon(svg_icon("user-check", PALETTE["gold"], 14))
+        edit_taste_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        edit_taste_btn.clicked.connect(self._open_taste_editor_from_settings)
+        taste_row.addWidget(edit_taste_btn, 1)
+
+        reset_taste_btn = QPushButton("Reset Taste")
+        reset_taste_btn.setObjectName("DangerButton")
+        reset_taste_btn.setIcon(svg_icon("rotate-ccw", PALETTE["crimson"], 14))
+        reset_taste_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        reset_taste_btn.clicked.connect(self._reset_taste_profile)
+        taste_row.addWidget(reset_taste_btn)
+        disc_v.addLayout(taste_row)
+        disc_v.addStretch(1)
+        grid.addWidget(disc_card, 0, 1)
+
+        # ---- Card 3: Movie Catalog & Updates ----
+        cat_card, cat_v = self._settings_card(
+            "Movie Catalog",
+            "database",
+            "Keep your local movie library fresh and adjust how deep the catalog reaches.",
+        )
+
+        tiles_row = QHBoxLayout()
+        tiles_row.setSpacing(10)
+        t1, self.stat_movies_lbl = self._stat_tile("Titles")
+        t2, self.stat_watchlist_lbl = self._stat_tile("Watchlist")
+        t3, self.stat_watched_lbl = self._stat_tile("Watched")
+        tiles_row.addWidget(t1, 1)
+        tiles_row.addWidget(t2, 1)
+        tiles_row.addWidget(t3, 1)
+        cat_v.addLayout(tiles_row)
 
         self.data_stats_lbl = QLabel("")
         self.data_stats_lbl.setWordWrap(True)
         self.data_stats_lbl.setStyleSheet(
-            f"font-size: 13.5px; color: {PALETTE['text']}; line-height: 1.6; background: transparent;"
+            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
         )
-        sy.addWidget(self.data_stats_lbl)
+        cat_v.addWidget(self.data_stats_lbl)
 
-        sync_controls = QHBoxLayout()
-        sync_controls.setSpacing(10)
-        votes_lbl = QLabel("Min votes:")
+        votes_row = QHBoxLayout()
+        votes_row.setSpacing(10)
+        votes_lbl = QLabel("Minimum votes:")
         votes_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
         self.sync_votes_spin = QSpinBox()
         self.sync_votes_spin.setRange(500, 100000)
         self.sync_votes_spin.setSingleStep(500)
         self.sync_votes_spin.setValue(self.settings.min_votes_sync)
-
-        self.include_tv_chk = QCheckBox("Include TV Movies")
-        self.include_tv_chk.setChecked(self.settings.include_tv_movies)
+        self.sync_votes_spin.setToolTip("Lower includes more indie & hidden gems; higher keeps mainstream hits.")
+        votes_row.addWidget(votes_lbl)
+        votes_row.addWidget(self.sync_votes_spin)
+        votes_row.addStretch(1)
 
         self.sync_btn = QPushButton("Update Catalog")
         self.sync_btn.setObjectName("PrimaryButton")
+        self.sync_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.sync_btn.setIcon(svg_icon("refresh", "#121418", 14))
         self.sync_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.sync_btn.clicked.connect(self._start_imdb_sync)
+        votes_row.addWidget(self.sync_btn)
+        cat_v.addLayout(votes_row)
 
-        sync_controls.addWidget(votes_lbl)
-        sync_controls.addWidget(self.sync_votes_spin)
-        sync_controls.addWidget(self.include_tv_chk)
-        sync_controls.addStretch(1)
-        sync_controls.addWidget(self.sync_btn)
-        sy.addLayout(sync_controls)
+        self.include_tv_chk = QCheckBox("Include TV Movies in catalog updates")
+        self.include_tv_chk.setChecked(self.settings.include_tv_movies)
+        self.include_tv_chk.toggled.connect(self._on_quick_toggle_saved)
+        cat_v.addWidget(self.include_tv_chk)
+
+        self.auto_sync_chk = QCheckBox("Automatically download full catalog on first launch")
+        self.auto_sync_chk.setChecked(self.settings.auto_sync_on_startup)
+        self.auto_sync_chk.toggled.connect(self._on_quick_toggle_saved)
+        cat_v.addWidget(self.auto_sync_chk)
 
         self.sync_progress = QProgressBar()
         self.sync_progress.setRange(0, 100)
         self.sync_progress.setValue(0)
         self.sync_progress.setVisible(False)
-        sy.addWidget(self.sync_progress)
+        cat_v.addWidget(self.sync_progress)
 
         self.sync_status_lbl = QLabel("")
-        self.sync_status_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['gold']}; background: transparent;")
+        self.sync_status_lbl.setStyleSheet(f"font-size: 12px; color: {PALETTE['gold']}; background: transparent;")
         self.sync_status_lbl.setVisible(False)
-        sy.addWidget(self.sync_status_lbl)
-        layout.addWidget(sync_box)
+        cat_v.addWidget(self.sync_status_lbl)
+        cat_v.addStretch(1)
+        grid.addWidget(cat_card, 1, 0)
 
-        # Posters & Details Card
-        api_box = QFrame()
-        api_box.setObjectName("PanelBox")
-        ap = QVBoxLayout(api_box)
-        ap.setContentsMargins(22, 18, 22, 20)
-        ap.setSpacing(12)
-
-        h2 = QLabel("POSTERS & DETAILS")
-        h2.setObjectName("SectionHeading")
-        ap.addWidget(h2)
+        # ---- Card 4: Posters & Metadata ----
+        api_card, api_v = self._settings_card(
+            "Posters & Metadata",
+            "film",
+            "Control automatic poster downloads, cache duration, and optional TMDb key.",
+        )
 
         self.enrichment_chk = QCheckBox("Automatically download movie posters && synopses")
         self.enrichment_chk.setChecked(self.settings.enable_online_enrichment)
-        ap.addWidget(self.enrichment_chk)
+        self.enrichment_chk.toggled.connect(self._on_quick_toggle_saved)
+        api_v.addWidget(self.enrichment_chk)
+
+        ttl_row = QHBoxLayout()
+        ttl_lbl = QLabel("Poster cache duration:")
+        ttl_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
+        self.cfg_ttl_combo = QComboBox()
+        for label, hrs in (("3 days", 72), ("7 days", 168), ("14 days", 336), ("30 days", 720)):
+            self.cfg_ttl_combo.addItem(label, hrs)
+        idx_ttl = self.cfg_ttl_combo.findData(self.settings.cache_ttl_hours)
+        if idx_ttl >= 0:
+            self.cfg_ttl_combo.setCurrentIndex(idx_ttl)
+        self.cfg_ttl_combo.currentIndexChanged.connect(self._on_discovery_prefs_changed)
+        ttl_row.addWidget(ttl_lbl, 1)
+        ttl_row.addWidget(self.cfg_ttl_combo)
+        api_v.addLayout(ttl_row)
+
+        tmdb_lbl = QLabel("OPTIONAL TMDB API KEY")
+        tmdb_lbl.setObjectName("SectionHeading")
+        api_v.addWidget(tmdb_lbl)
 
         tmdb_row = QHBoxLayout()
-        tmdb_lbl = QLabel("TMDb Key:")
-        tmdb_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
+        tmdb_row.setSpacing(8)
         self.tmdb_input = QLineEdit(self.settings.tmdb_api_key)
         self.tmdb_input.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        self.tmdb_input.setPlaceholderText("Optional key from themoviedb.org/settings/api")
-        save_cfg_btn = QPushButton("Save")
+        self.tmdb_input.setPlaceholderText("Free key from themoviedb.org/settings/api")
+        save_cfg_btn = QPushButton("Save Key")
         save_cfg_btn.setObjectName("SoftButton")
         save_cfg_btn.setIcon(svg_icon("save", PALETTE["text"], 14))
         save_cfg_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         save_cfg_btn.clicked.connect(self._save_settings)
-        tmdb_row.addWidget(tmdb_lbl)
         tmdb_row.addWidget(self.tmdb_input, 1)
         tmdb_row.addWidget(save_cfg_btn)
-        ap.addLayout(tmdb_row)
-        layout.addWidget(api_box)
+        api_v.addLayout(tmdb_row)
 
-        # Storage Card
-        maint_box = QFrame()
-        maint_box.setObjectName("PanelBox")
-        m_row = QHBoxLayout(maint_box)
-        m_row.setContentsMargins(22, 16, 22, 16)
-        m_row.setSpacing(10)
+        prewarm_btn = QPushButton("Pre-fetch Top 120 Posters Now")
+        prewarm_btn.setObjectName("SoftButton")
+        prewarm_btn.setIcon(svg_icon("download", PALETTE["gold"], 14))
+        prewarm_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        prewarm_btn.clicked.connect(self._on_manual_prewarm_posters)
+        api_v.addWidget(prewarm_btn)
+        api_v.addStretch(1)
+        grid.addWidget(api_card, 1, 1)
 
-        self.cache_lbl = QLabel("Cached data: —")
-        self.cache_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
-        m_row.addWidget(self.cache_lbl, 1)
+        # ---- Card 5: Backup & Storage ----
+        stor_card, stor_v = self._settings_card(
+            "Library Backup & Storage",
+            "folder",
+            "Export your watchlist, import legacy files, or tidy up cached storage.",
+        )
 
+        self.cache_lbl = QLabel("Storage usage: —")
+        self.cache_lbl.setWordWrap(True)
+        self.cache_lbl.setStyleSheet(
+            f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;"
+        )
+        stor_v.addWidget(self.cache_lbl)
+
+        exp_row = QHBoxLayout()
+        exp_row.setSpacing(8)
+        md_btn = QPushButton("Export Markdown")
+        md_btn.setObjectName("SoftButton")
+        md_btn.setIcon(svg_icon("download", PALETTE["text_secondary"], 14))
+        md_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        md_btn.clicked.connect(lambda: self._on_export_watchlist("md"))
+        exp_row.addWidget(md_btn, 1)
+
+        csv_btn = QPushButton("Export CSV")
+        csv_btn.setObjectName("SoftButton")
+        csv_btn.setIcon(svg_icon("download", PALETTE["text_secondary"], 14))
+        csv_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        csv_btn.clicked.connect(lambda: self._on_export_watchlist("csv"))
+        exp_row.addWidget(csv_btn, 1)
+        stor_v.addLayout(exp_row)
+
+        imp_row = QHBoxLayout()
+        imp_row.setSpacing(8)
+        imp_btn = QPushButton("Import watchlist.txt")
+        imp_btn.setObjectName("SoftButton")
+        imp_btn.setIcon(svg_icon("upload", PALETTE["text_secondary"], 14))
+        imp_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        imp_btn.clicked.connect(self._on_import_legacy_watchlist)
+        imp_row.addWidget(imp_btn, 1)
+
+        folder_btn = QPushButton("Open Data Folder")
+        folder_btn.setObjectName("SoftButton")
+        folder_btn.setIcon(svg_icon("folder", PALETTE["text_secondary"], 14))
+        folder_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        folder_btn.clicked.connect(self._open_data_folder)
+        imp_row.addWidget(folder_btn, 1)
+        stor_v.addLayout(imp_row)
+
+        clean_row = QHBoxLayout()
+        clean_row.setSpacing(8)
         clear_cache_btn = QPushButton("Clear Cache")
         clear_cache_btn.setObjectName("SoftButton")
         clear_cache_btn.setIcon(svg_icon("trash", PALETTE["text_secondary"], 14))
         clear_cache_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         clear_cache_btn.clicked.connect(self._clear_http_cache)
-        m_row.addWidget(clear_cache_btn)
+        clean_row.addWidget(clear_cache_btn, 1)
 
-        reset_dismiss_btn = QPushButton("Restore Hidden")
-        reset_dismiss_btn.setObjectName("SoftButton")
-        reset_dismiss_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
-        reset_dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        reset_dismiss_btn.clicked.connect(self._reset_dismissed)
-        m_row.addWidget(reset_dismiss_btn)
-        layout.addWidget(maint_box)
+        restore_btn = QPushButton("Restore Hidden")
+        restore_btn.setObjectName("SoftButton")
+        restore_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
+        restore_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        restore_btn.clicked.connect(self._reset_dismissed)
+        clean_row.addWidget(restore_btn, 1)
 
+        clear_hist_btn = QPushButton("Clear History")
+        clear_hist_btn.setObjectName("DangerButton")
+        clear_hist_btn.setIcon(svg_icon("trash", PALETTE["crimson"], 14))
+        clear_hist_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        clear_hist_btn.clicked.connect(self._on_clear_history)
+        clean_row.addWidget(clear_hist_btn)
+        stor_v.addLayout(clean_row)
+        stor_v.addStretch(1)
+        grid.addWidget(stor_card, 2, 0)
+
+        # ---- Card 6: Keyboard Shortcuts & About ----
+        about_card, about_v = self._settings_card(
+            "Shortcuts & About",
+            "keyboard",
+            "Quick keyboard navigation and app details.",
+        )
+
+        for key_txt, desc_txt in (
+            ("Ctrl + F", "Jump straight to Search"),
+            ("Esc", "Close movie sheet, drawers, or clear search"),
+            ("Click Outside", "Dismiss the slide-over movie sheet"),
+        ):
+            s_row = QHBoxLayout()
+            k_badge = QLabel(key_txt)
+            k_badge.setFixedWidth(104)
+            k_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            k_badge.setStyleSheet(
+                f"background: {PALETTE['bg']}; color: {PALETTE['gold']}; "
+                f"border: 1px solid {PALETTE['border']}; border-radius: 7px; "
+                "padding: 4px 8px; font-size: 11.5px; font-weight: 700;"
+            )
+            d_lbl = QLabel(desc_txt)
+            d_lbl.setWordWrap(True)
+            d_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;")
+            s_row.addWidget(k_badge)
+            s_row.addWidget(d_lbl, 1)
+            about_v.addLayout(s_row)
+
+        about_v.addSpacing(8)
+        ver_note = QLabel(
+            f"Film Counsel v{__version__}\n"
+            "Built in Python with PySide6, SQLite, and Nunito typography."
+        )
+        ver_note.setWordWrap(True)
+        ver_note.setStyleSheet(
+            f"font-size: 12px; color: {PALETTE['text_muted']}; line-height: 1.5; background: transparent;"
+        )
+        about_v.addWidget(ver_note)
+        about_v.addStretch(1)
+        grid.addWidget(about_card, 2, 1)
+
+        layout.addLayout(grid)
         layout.addStretch(1)
         return page
 
     def refresh_data_stats(self) -> None:
         stats = self.db.catalog_stats()
         count_c, bytes_c = self.http.cache_stats()
-        mb = bytes_c / (1024 * 1024)
-        self.data_stats_lbl.setText(
-            f"{stats['total_films']:,} movies in catalog  ·  "
-            f"{stats['watchlist_count']} in watchlist ({stats['watched_count']} watched)\n"
-            f"Last updated: {stats['last_imdb_sync']}"
+        cache_mb = bytes_c / (1024 * 1024)
+        db_file = self.data_dir / "catalog.db"
+        db_mb = (db_file.stat().st_size / (1024 * 1024)) if db_file.exists() else 0.0
+
+        self.stat_movies_lbl.setText(f"{stats['total_films']:,}")
+        self.stat_watchlist_lbl.setText(f"{stats['watchlist_count']:,}")
+        self.stat_watched_lbl.setText(f"{stats['watched_count']:,}")
+        self.data_stats_lbl.setText(f"Last catalog update: {stats['last_imdb_sync']}")
+        self.cache_lbl.setText(
+            f"Catalog DB: {db_mb:.1f} MB  ·  Poster Cache: {cache_mb:.1f} MB ({count_c:,} items)"
         )
-        self.cache_lbl.setText(f"Cached posters & metadata: {count_c} items ({mb:.1f} MB)")
+
+    def _on_accent_changed(self, theme_key: str) -> None:
+        self.settings.accent_theme = theme_key
+        self.settings.save(self.data_dir)
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setStyleSheet(build_stylesheet(theme_key))
+        # Refresh active nav button tint
+        self._switch_page(self.stack.currentIndex())
+        self.toast.show_message(f"Theme set to {ACCENT_THEMES[theme_key][0]}")
+
+    def _on_poster_size_changed(self) -> None:
+        size_key = str(self.cfg_poster_size.currentData() or "standard")
+        self._poster_size = size_key
+        self.settings.poster_size = size_key
+        self.settings.save(self.data_dir)
+        self.refresh_discover(log_session=False)
+        self.toast.show_message(f"Poster size: {size_key.title()}")
+
+    def _on_default_view_changed(self) -> None:
+        mode = str(self.cfg_view_mode.currentData() or "grid")
+        self._view_mode = mode
+        self.settings.view_mode = mode
+        self.settings.save(self.data_dir)
+        self._refresh_view_toggle_icon()
+        self.refresh_discover(log_session=False)
+        self.toast.show_message(f"Default view: {'Poster Grid' if mode == 'grid' else 'List View'}")
+
+    def _on_quick_toggle_saved(self) -> None:
+        self.settings.show_splash = self.cfg_splash_chk.isChecked()
+        self.settings.enable_animations = self.cfg_anim_chk.isChecked()
+        self.settings.include_tv_movies = self.include_tv_chk.isChecked()
+        self.settings.auto_sync_on_startup = self.auto_sync_chk.isChecked()
+        self.settings.enable_online_enrichment = self.enrichment_chk.isChecked()
+        self.settings.save(self.data_dir)
+
+    def _on_discovery_prefs_changed(self) -> None:
+        lang = str(self.cfg_default_lang.currentData() or "")
+        sort_by, order = self.cfg_default_sort.currentData() or ("counsel_score", "desc")
+        per_page = int(self.cfg_per_page.currentData() or 30)
+        ttl_hours = int(self.cfg_ttl_combo.currentData() or 168)
+
+        self.settings.default_language = lang
+        self.settings.default_sort = str(sort_by)
+        self.settings.default_order = str(order)
+        self.settings.default_result_limit = per_page
+        self.settings.cache_ttl_hours = ttl_hours
+        self.settings.save(self.data_dir)
+
+        self._discover_limit = per_page
+        idx_l = self.lang_combo.findData(lang)
+        if idx_l >= 0:
+            self.lang_combo.blockSignals(True)
+            self.lang_combo.setCurrentIndex(idx_l)
+            self.lang_combo.blockSignals(False)
+        self.refresh_discover(log_session=False)
+        self.toast.show_message("Discovery defaults saved")
+
+    def _open_taste_editor_from_settings(self) -> None:
+        self._editing_taste = True
+        self._switch_page(1)
+
+    def _reset_taste_profile(self) -> None:
+        self.settings.set_taste_profile(TasteProfile())
+        self.settings.save(self.data_dir)
+        self._editing_taste = False
+        self.refresh_counsel()
+        self.toast.show_message("Taste profile reset")
+
+    def _on_manual_prewarm_posters(self) -> None:
+        if not self.settings.enable_online_enrichment:
+            self.toast.show_message("Enable automatic poster downloads first")
+            return
+        self._prewarm_done = True
+        self._schedule_catalog_poster_prewarm()
+        self.toast.show_message("Downloading top movie posters in background...")
+
+    def _open_data_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.data_dir)))
+
+    def _reset_all_settings(self) -> None:
+        fresh = AppSettings()
+        fresh.taste_profile = self.settings.taste_profile  # preserve user's taste quiz
+        self.settings = fresh
+        self.settings.save(self.data_dir)
+        self._poster_size = fresh.poster_size
+        self._view_mode = fresh.view_mode
+        self._discover_limit = fresh.default_result_limit
+        self._on_accent_changed("gold")
+        self.cfg_poster_size.setCurrentIndex(1)
+        self.cfg_view_mode.setCurrentIndex(0)
+        self.cfg_splash_chk.setChecked(True)
+        self.cfg_anim_chk.setChecked(True)
+        self.cfg_default_lang.setCurrentIndex(0)
+        self.cfg_default_sort.setCurrentIndex(0)
+        self.cfg_per_page.setCurrentIndex(1)
+        self.sync_votes_spin.setValue(fresh.min_votes_sync)
+        self.include_tv_chk.setChecked(fresh.include_tv_movies)
+        self.auto_sync_chk.setChecked(True)
+        self.enrichment_chk.setChecked(True)
+        self.toast.show_message("Settings restored to defaults")
 
     def _start_imdb_sync(self) -> None:
         if self._sync_running:
@@ -1412,12 +1908,21 @@ class FilmCounselWindow(QMainWindow):
 
         for idx, film in enumerate(films):
             entry = wl_map.get(film.imdb_id)
-            card = card_cls(
-                film,
-                in_watchlist=entry is not None,
-                status=entry.status if entry else "",
-                show_reason=show_reason,
-            )
+            if use_poster_grid:
+                card = CinemaTile(
+                    film,
+                    in_watchlist=entry is not None,
+                    status=entry.status if entry else "",
+                    show_reason=show_reason,
+                    poster_size=self._poster_size,
+                )
+            else:
+                card = FilmRow(
+                    film,
+                    in_watchlist=entry is not None,
+                    status=entry.status if entry else "",
+                    show_reason=show_reason,
+                )
             card.clicked.connect(self._open_film_detail)
             card.watchlist_toggled.connect(self._quick_toggle_watchlist)
             align = Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter if use_poster_grid else Qt.AlignmentFlag.AlignTop

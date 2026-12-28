@@ -27,12 +27,13 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
     load_custom_fonts(app)
-    app.setStyleSheet(build_stylesheet())
 
     root = data_dir or get_app_data_dir()
+    initial_settings = AppSettings.load(root)
+    app.setStyleSheet(build_stylesheet(initial_settings.accent_theme))
 
-    if no_splash:
-        settings = AppSettings.load(root)
+    if no_splash or not initial_settings.show_splash:
+        settings = initial_settings
         db = FilmDatabase(root / "catalog.db")
         ensure_seeded(db)
         http = SafeHttpClient(

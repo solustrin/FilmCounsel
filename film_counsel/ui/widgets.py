@@ -97,6 +97,13 @@ class GenrePillBar(QWidget):
         self.set_selected_genres(())
 
 
+POSTER_SIZES: dict[str, tuple[int, int]] = {
+    "compact": (162, 238),
+    "standard": (190, 278),
+    "large": (222, 324),
+}
+
+
 class CinemaTile(QFrame):
     """Borderless, calm floating poster card with subtle top badges and clean 2-line caption."""
 
@@ -113,14 +120,16 @@ class CinemaTile(QFrame):
         in_watchlist: bool = False,
         status: str = "",
         show_reason: bool = False,
+        poster_size: str = "standard",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.film = film
+        self._poster_w, self._poster_h = POSTER_SIZES.get(poster_size, POSTER_SIZES["standard"])
         self.setObjectName("CinemaTile")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        tile_h = (self.POSTER_H + 74) if (show_reason and film.match_reason) else (self.POSTER_H + 54)
-        self.setFixedSize(self.POSTER_W + 4, tile_h)
+        tile_h = (self._poster_h + 74) if (show_reason and film.match_reason) else (self._poster_h + 54)
+        self.setFixedSize(self._poster_w + 4, tile_h)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 4)
@@ -129,17 +138,17 @@ class CinemaTile(QFrame):
         # Poster container with subtle rim highlight on hover + overlaid rating & bookmark pills
         self.poster_frame = QFrame()
         self.poster_frame.setObjectName("PosterFrame")
-        self.poster_frame.setFixedSize(self.POSTER_W, self.POSTER_H)
+        self.poster_frame.setFixedSize(self._poster_w, self._poster_h)
 
         self.poster_label = QLabel(self.poster_frame)
-        self.poster_label.setGeometry(1, 1, self.POSTER_W - 2, self.POSTER_H - 2)
+        self.poster_label.setGeometry(1, 1, self._poster_w - 2, self._poster_h - 2)
         self.poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.poster_label.setStyleSheet("background: transparent; border: none;")
         self.poster_label.setPixmap(
             _rounded_cover_pixmap(
-                render_placeholder_poster(film, self.POSTER_W - 2, self.POSTER_H - 2).toImage(),
-                self.POSTER_W - 2,
-                self.POSTER_H - 2,
+                render_placeholder_poster(film, self._poster_w - 2, self._poster_h - 2).toImage(),
+                self._poster_w - 2,
+                self._poster_h - 2,
                 radius=10,
             )
         )
@@ -165,7 +174,7 @@ class CinemaTile(QFrame):
             )
             r_row.addWidget(v_lbl)
             rating_chip.adjustSize()
-            rating_chip.move(self.POSTER_W - rating_chip.width() - 8, 8)
+            rating_chip.move(self._poster_w - rating_chip.width() - 8, 8)
 
         # Subtle floating bookmark button (top-left inside poster)
         self.save_btn = QPushButton(self.poster_frame)
@@ -189,7 +198,7 @@ class CinemaTile(QFrame):
         title_font.setPixelSize(13)
         title_font.setWeight(QFont.Weight.Bold)
         elided_title = QFontMetrics(title_font).elidedText(
-            film.title, Qt.TextElideMode.ElideRight, self.POSTER_W - 6
+            film.title, Qt.TextElideMode.ElideRight, self._poster_w - 6
         )
         title_lbl = QLabel(elided_title)
         title_lbl.setFont(title_font)
@@ -205,7 +214,7 @@ class CinemaTile(QFrame):
         sub_font = QFont(UI_FONT)
         sub_font.setPixelSize(12)
         sub_text = QFontMetrics(sub_font).elidedText(
-            "  ·  ".join(sub_parts), Qt.TextElideMode.ElideRight, self.POSTER_W - 6
+            "  ·  ".join(sub_parts), Qt.TextElideMode.ElideRight, self._poster_w - 6
         )
         sub_lbl = QLabel(sub_text)
         sub_lbl.setFont(sub_font)
@@ -218,7 +227,7 @@ class CinemaTile(QFrame):
             reason_font.setPixelSize(11)
             reason_font.setItalic(True)
             elided_reason = QFontMetrics(reason_font).elidedText(
-                film.match_reason, Qt.TextElideMode.ElideRight, self.POSTER_W - 6
+                film.match_reason, Qt.TextElideMode.ElideRight, self._poster_w - 6
             )
             reason_lbl = QLabel(elided_reason)
             reason_lbl.setFont(reason_font)
@@ -259,7 +268,7 @@ class CinemaTile(QFrame):
         if img.isNull():
             return
         self.poster_label.setPixmap(
-            _rounded_cover_pixmap(img, self.POSTER_W - 2, self.POSTER_H - 2, radius=10)
+            _rounded_cover_pixmap(img, self._poster_w - 2, self._poster_h - 2, radius=10)
         )
         if animate:
             fade_in_widget(self.poster_label, duration_ms=220, start_opacity=0.25)

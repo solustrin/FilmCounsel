@@ -10,6 +10,14 @@ from film_counsel.ui.fonts import DISPLAY_FONT, UI_FONT
 from film_counsel.ui.icons import ensure_qss_control_svgs, svg_pixmap
 
 # Warm low-glare cinema palette (gentle on the eyes, avoids harsh #000/#FFF contrast)
+ACCENT_THEMES: dict[str, tuple[str, str, str, str]] = {
+    # key: (label, primary, hover, soft_bg)
+    "gold": ("Champagne Gold", "#D8AA62", "#E6BB76", "#2A2317"),
+    "crimson": ("Cinema Crimson", "#D66558", "#E37B6F", "#2D1A19"),
+    "emerald": ("Sage Emerald", "#63B086", "#78C299", "#182B21"),
+    "slate": ("Nordic Blue", "#6CA4D4", "#84B6E0", "#192633"),
+}
+
 PALETTE = {
     "bg": "#111317",
     "topbar": "#14171D",
@@ -29,6 +37,14 @@ PALETTE = {
     "sage": "#65AC84",
     "sage_soft": "#182A21",
 }
+
+
+def apply_accent_theme(theme_key: str) -> None:
+    """Update active accent tokens in PALETTE to the selected cinema theme."""
+    _, primary, hover, soft = ACCENT_THEMES.get(theme_key, ACCENT_THEMES["gold"])
+    PALETTE["gold"] = primary
+    PALETTE["gold_hover"] = hover
+    PALETTE["gold_soft"] = soft
 
 _GENRE_ACCENTS: dict[str, tuple[str, str]] = {
     "Action": ("#331E1C", "#D1584A"),
@@ -146,8 +162,10 @@ def render_placeholder_poster(film: Film, width: int = 196, height: int = 288) -
     return pix
 
 
-def build_stylesheet() -> str:
+def build_stylesheet(accent_theme: str | None = None) -> str:
     """Build the clean, spacious Film Counsel QSS using custom fonts and SVG controls."""
+    if accent_theme:
+        apply_accent_theme(accent_theme)
     svgs = ensure_qss_control_svgs()
     return f"""
 QMainWindow, QWidget {{

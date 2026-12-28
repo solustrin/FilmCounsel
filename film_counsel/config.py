@@ -46,7 +46,13 @@ class AppSettings:
     default_result_limit: int = 36
     default_sort: str = "counsel_score"
     default_order: str = "desc"
-    view_mode: str = "grid"  # "grid" | "list"
+    default_language: str = ""
+    view_mode: str = "grid"         # "grid" | "list"
+    poster_size: str = "standard"   # "compact" | "standard" | "large"
+    accent_theme: str = "gold"      # "gold" | "crimson" | "emerald" | "slate"
+    show_splash: bool = True
+    enable_animations: bool = True
+    auto_sync_on_startup: bool = True
     taste_profile: dict[str, object] = field(default_factory=lambda: TasteProfile().to_dict())
 
     def get_taste_profile(self) -> TasteProfile:
