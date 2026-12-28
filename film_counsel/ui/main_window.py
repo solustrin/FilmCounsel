@@ -79,14 +79,15 @@ class FilmCounselWindow(QMainWindow):
         self.engine = CounselEngine(self.db)
         self.enricher = FilmEnricher(self.db, self.http, tmdb_api_key=self.settings.tmdb_api_key)
         self.pool = QThreadPool.globalInstance()
-        self.pool.setMaxThreadCount(4)
+        self.pool.setMaxThreadCount(8)
 
         self._poster_cache: dict[str, QImage] = {}
         self._poster_inflight: set[str] = set()
         self._enrich_queue: deque[tuple[Film, bool]] = deque()
         self._enrich_inflight: set[str] = set()
         self._enrich_attempted: set[str] = set()
-        self._max_bg_enrich_concurrency = 2
+        self._max_bg_enrich_concurrency = 4
+        self._prewarm_done = False
         self._active_cards: dict[str, list[PosterCard | FilmCard]] = {}
         self._selected_imdb_id: str | None = None
         self._last_discover_films: list[Film] = []
@@ -1341,7 +1342,8 @@ class FilmCounselWindow(QMainWindow):
         grid.setRowStretch((len(films) // columns) + 1, 1)
 
         if missing_covers:
-            self._queue_background_enrichment(missing_covers[:24])
+            # Prioritize currently visible titles ahead of any older view's queued covers
+            self._queue_background_enrichment(missing_covers, replace_pending=True)
 
     def _select_film(self, film: Film) -> None:
         self._selected_imdb_id = film.imdb_id
@@ -1368,7 +1370,12 @@ class FilmCounselWindow(QMainWindow):
         *,
         priority: bool = False,
         cover_only: bool = True,
+        replace_pending: bool = False,
     ) -> None:
+        if replace_pending and not priority:
+            # Keep only full-detail (clicked) tasks, replace old view's background cover queue
+            self._enrich_queue = deque(item for item in self._enrich_queue if not item[1])
+
         queued_ids = {f.imdb_id for f, _ in self._enrich_queue}
         for film in films:
             if film.imdb_id in self._enrich_inflight:
@@ -1401,6 +1408,26 @@ class FilmCounselWindow(QMainWindow):
             worker.signals.finished.connect(self._on_film_enriched)
             self.pool.start(worker)
 
+        # Once visible covers are done, gently pre-warm posters for top titles across the catalog
+        if (
+            not self._enrich_queue
+            and not self._enrich_inflight
+            and not self._prewarm_done
+            and self.settings.enable_online_enrichment
+        ):
+            self._prewarm_done = True
+            self._schedule_catalog_poster_prewarm()
+
+    def _schedule_catalog_poster_prewarm(self) -> None:
+        """Background warm-up: fetch & cache posters for top catalog titles across genres."""
+        top_missing = [
+            f
+            for f in self.db.all_films(limit=250)
+            if not f.poster_url and f.imdb_id not in self._enrich_attempted
+        ]
+        if top_missing:
+            self._queue_background_enrichment(top_missing[:120], cover_only=True)
+
     def _on_film_enriched(self, updated: Film) -> None:
         self._enrich_inflight.discard(updated.imdb_id)
         self.inspector.update_film_enrichment(updated)
@@ -1422,8 +1449,10 @@ class FilmCounselWindow(QMainWindow):
         worker.signals.loaded.connect(self._on_poster_loaded)
         self.pool.start(worker)
 
-    def _on_poster_loaded(self, imdb_id: str, image: QImage) -> None:
+    def _on_poster_loaded(self, imdb_id: str, image: QImage | None) -> None:
         self._poster_inflight.discard(imdb_id)
+        if image is None or image.isNull():
+            return
         self._poster_cache[imdb_id] = image
         self._prune_dead_card_refs()
         for card in self._active_cards.get(imdb_id, []):

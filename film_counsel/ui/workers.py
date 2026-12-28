@@ -47,7 +47,7 @@ class EnrichFilmWorker(QRunnable):
 
 
 class _PosterSignals(QObject):
-    loaded = Signal(str, QImage)  # imdb_id, image
+    loaded = Signal(str, object)  # imdb_id, QImage | None
 
 
 class PosterWorker(QRunnable):
@@ -62,11 +62,8 @@ class PosterWorker(QRunnable):
 
     def run(self) -> None:
         raw = self.enricher.fetch_poster_bytes(self.poster_url)
-        if not raw:
-            return
-        img = QImage.fromData(raw)
-        if not img.isNull():
-            self.signals.loaded.emit(self.imdb_id, img)
+        img = QImage.fromData(raw) if raw else QImage()
+        self.signals.loaded.emit(self.imdb_id, img if not img.isNull() else None)
 
 
 class _SyncSignals(QObject):

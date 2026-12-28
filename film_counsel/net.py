@@ -62,7 +62,10 @@ class SafeHttpClient:
 
     # Conservative per-host rates (requests/sec, burst) to respect official endpoints.
     DEFAULT_HOST_LIMITS: dict[str, tuple[float, float]] = {
+        "v3.sg.media-imdb.com": (4.0, 8.0),
+        "m.media-amazon.com": (6.0, 12.0),
         "api.themoviedb.org": (4.0, 8.0),
+        "api.tvmaze.com": (2.0, 4.0),
         "itunes.apple.com": (1.5, 3.0),
         "en.wikipedia.org": (2.0, 4.0),
         "datasets.imdbws.com": (1.0, 2.0),

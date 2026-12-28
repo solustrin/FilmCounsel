@@ -14,8 +14,11 @@ from film_counsel.models import Film
 from film_counsel.net import SafeHttpClient
 from film_counsel.providers.tmdb_provider import TmdbProvider
 
+IMDB_SUGGESTION_URL = "https://v3.sg.media-imdb.com/suggestion/x/{imdb_id}.json"
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+TVMAZE_SEARCH_URL = "https://api.tvmaze.com/singlesearch/shows"
 WIKIPEDIA_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary/"
+_BROADCAST_GENRES = frozenset({"Talk-Show", "Game-Show", "Reality-TV", "News"})
 
 
 def _normalize_title(text: str) -> str:
@@ -58,8 +61,16 @@ class FilmEnricher:
         poster_url = film.poster_url
         content_rating = film.content_rating
 
-        # 1. Official TMDb API (when user configured a free key)
-        if self.tmdb.is_configured and film.imdb_id.startswith("tt"):
+        # 1. Exact IMDb ID suggestion CDN (fast, exact match for all movies & TV/talk shows)
+        if not poster_url and film.imdb_id.startswith("tt"):
+            try:
+                sg_info = self._lookup_imdb_suggestion(film.imdb_id)
+                poster_url = poster_url or sg_info.get("poster_url", "")
+            except Exception:
+                pass
+
+        # 2. Official TMDb API (when user configured a free key)
+        if self.tmdb.is_configured and film.imdb_id.startswith("tt") and (not poster_url or not cover_only):
             try:
                 tmdb_info = self.tmdb.enrich_by_imdb_id(film.imdb_id)
                 overview = overview or tmdb_info.get("overview", "")
@@ -67,10 +78,20 @@ class FilmEnricher:
             except Exception:
                 pass
 
-        # 2. Official Apple iTunes Search API (free, no key, reliable high-res movie posters & synopses)
+        # 3. TVMaze free JSON API for broadcast/TV-genre shows missing poster or overview
+        is_broadcast = any(g in _BROADCAST_GENRES for g in film.genres)
+        if is_broadcast and (not poster_url or (not cover_only and not overview)):
+            try:
+                tv_info = self._lookup_tvmaze(film.title)
+                overview = overview or tv_info.get("overview", "")
+                poster_url = poster_url or tv_info.get("poster_url", "")
+            except Exception:
+                pass
+
+        # 4. Official Apple iTunes Search API (reliable posters, directors & synopses)
         if not poster_url or (not cover_only and (not overview or not director or not content_rating)):
             try:
-                itunes_info = self._lookup_itunes(film.title, film.year)
+                itunes_info = self._lookup_itunes(film.title, film.year, is_tv=is_broadcast)
                 overview = overview or itunes_info.get("overview", "")
                 director = director or itunes_info.get("director", "")
                 poster_url = poster_url or itunes_info.get("poster_url", "")
@@ -78,7 +99,7 @@ class FilmEnricher:
             except Exception:
                 pass
 
-        # 3. Official Wikipedia REST summary API fallback for overview/thumbnail
+        # 5. Official Wikipedia REST summary API fallback for overview/thumbnail
         if not poster_url or (not cover_only and not overview):
             try:
                 wiki_info = self._lookup_wikipedia(film.title, film.year)
@@ -115,17 +136,50 @@ class FilmEnricher:
         except Exception:
             return None
 
-    def _lookup_itunes(self, title: str, year: int | None) -> dict[str, str]:
-        query = f"{title} {year}" if year else title
+    def _lookup_imdb_suggestion(self, imdb_id: str) -> dict[str, str]:
+        data = self.http.get_json(
+            IMDB_SUGGESTION_URL.format(imdb_id=imdb_id),
+            ttl_seconds=30 * 24 * 3600,
+        )
+        items = data.get("d") or []
+        for item in items:
+            if item.get("id") != imdb_id:
+                continue
+            img_info = item.get("i")
+            if isinstance(img_info, dict) and img_info.get("imageUrl"):
+                raw_url = str(img_info["imageUrl"])
+                # Request crisp 420px-wide poster so images load fast and stay light in cache
+                sized_url = re.sub(r"\._V1_\.(jpg|jpeg|png)$", r"._V1_UX420_.\1", raw_url)
+                return {"poster_url": sized_url}
+        return {}
+
+    def _lookup_tvmaze(self, title: str) -> dict[str, str]:
+        data = self.http.get_json(
+            TVMAZE_SEARCH_URL,
+            params={"q": title},
+            ttl_seconds=14 * 24 * 3600,
+        )
+        if not isinstance(data, dict):
+            return {}
+        img = data.get("image") or {}
+        poster = str(img.get("medium") or img.get("original") or "")
+        summary_html = str(data.get("summary") or "")
+        overview = re.sub(r"<[^>]+>", "", summary_html).strip()
+        return {"poster_url": poster, "overview": overview}
+
+    def _lookup_itunes(self, title: str, year: int | None, *, is_tv: bool = False) -> dict[str, str]:
+        query = f"{title} {year}" if (year and not is_tv) else title
+        params: dict[str, object] = {
+            "term": query,
+            "media": "tvShow" if is_tv else "movie",
+            "limit": 6,
+            "country": "US",
+        }
+        if not is_tv:
+            params["entity"] = "movie"
         data = self.http.get_json(
             ITUNES_SEARCH_URL,
-            params={
-                "term": query,
-                "media": "movie",
-                "entity": "movie",
-                "limit": 6,
-                "country": "US",
-            },
+            params=params,
             ttl_seconds=14 * 24 * 3600,
         )
         results = data.get("results") or []
@@ -136,7 +190,7 @@ class FilmEnricher:
         best = None
         best_score = -1
         for item in results:
-            track = str(item.get("trackName") or "")
+            track = str(item.get("trackName") or item.get("collectionName") or "")
             track_norm = _normalize_title(track)
             score = 0
             if track_norm == target_norm:
