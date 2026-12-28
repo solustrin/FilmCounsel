@@ -1678,7 +1678,7 @@ class FilmCounselWindow(QMainWindow):
         about_v.addSpacing(8)
         ver_note = QLabel(
             f"Film Counsel v{__version__}\n"
-            "Built in Python with PySide6, SQLite, and Nunito typography."
+            "A movie recommendation and discovery program."
         )
         ver_note.setWordWrap(True)
         ver_note.setStyleSheet(

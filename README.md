@@ -5,7 +5,7 @@
 <h1 align="center">Film Counsel</h1>
 
 <p align="center">
-  A clean Python movie recommendation and discovery app.
+  A movie recommendation and discovery program.
 </p>
 
 <p align="center">
@@ -16,43 +16,27 @@
 
 ## Features
 
-- **Discover Movies** — Browse and search across 26 genres with poster grid or list views, rating and runtime filters, and flexible sorting.
-- **Personalized Counsel Picks** — Learns from your watchlist, star ratings, or a quick 4-question taste setup before recommending films tailored to you.
-- **Similar Films** — Pick any movie to find closely related titles by genre, era, and direction.
-- **Watchlist & History** — Track movies to watch or mark as watched, add 1–5 star ratings and notes, import legacy `watchlist.txt` files, and export to Markdown, CSV, or JSON.
-- **Expandable Catalog** — Ships ready to use out of the box, with one-click full catalog updates directly inside the app.
-- **Desktop & Terminal Modes** — Includes both the PySide6 desktop app and an interactive CLI.
+- **Discover** — Browse and search thousands of movies across 26 genres with poster grid or list views, language filters, rating and runtime filters, and Surprise picks.
+- **For You** — Tailored recommendations built around your watchlist, star ratings, and a quick taste setup.
+- **Similar Movies** — Click any movie to inspect its synopsis, rate it, take notes, and find closely related titles.
+- **Watchlist & History** — Keep track of movies to watch or mark as watched, review recent sessions, import legacy `watchlist.txt` files, and export to Markdown or CSV.
+- **Customizable Interface** — Choose your accent theme, poster size, default language, catalog vote threshold, and optional terminal mode.
 
 ---
 
-## Getting Started
-
-Requires **Python 3.11+**.
+## Quick Start
 
 ```bash
 git clone https://github.com/solustrin/FilmCounsel.git
 cd FilmCounsel
 pip install -r requirements.txt
-```
-
-### Run
-
-```bash
-# Desktop app
 python app.py
-
-# Terminal mode
-python app.py --cli
-
-# Skip startup splash
-python app.py --no-splash
 ```
 
----
-
-## Tests
+### Launch Options
 
 ```bash
-pip install pytest
-pytest
+python app.py              # Desktop app
+python app.py --cli        # Terminal mode
+python app.py --no-splash  # Skip startup splash
 ```
