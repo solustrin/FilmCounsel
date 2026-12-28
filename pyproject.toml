@@ -27,4 +27,5 @@ film-counsel = "film_counsel.__main__:main"
 include = ["film_counsel*"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
