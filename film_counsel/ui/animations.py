@@ -111,3 +111,73 @@ class CollapsiblePanel(QFrame):
             anim.finished.connect(_hide_when_done)
             self._anim = anim
             anim.start()
+
+
+class ToastBanner(QFrame):
+    """Non-intrusive floating toast notification that gently fades in and out."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QHBoxLayout, QLabel
+
+        self.setObjectName("ToastBanner")
+        self.setStyleSheet(
+            "QFrame#ToastBanner {"
+            "  background-color: #1D2230;"
+            "  border: 1px solid #D4A359;"
+            "  border-radius: 18px;"
+            "}"
+        )
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 8, 16, 8)
+        self._label = QLabel("")
+        self._label.setStyleSheet(
+            "color: #F2EFE9; font-size: 12.5px; font-weight: 600; background: transparent;"
+        )
+        layout.addWidget(self._label)
+        self.hide()
+
+        self._hide_timer = QTimer(self)
+        self._hide_timer.setSingleShot(True)
+        self._hide_timer.timeout.connect(self._fade_out)
+        self._fade_anim: QPropertyAnimation | None = None
+
+    def show_message(self, text: str, duration_ms: int = 2200) -> None:
+        self._hide_timer.stop()
+        if self._fade_anim is not None:
+            self._fade_anim.stop()
+        self._label.setText(text)
+        self.adjustSize()
+        self._reposition()
+        self.show()
+        self.raise_()
+        fade_in_widget(self, duration_ms=150, start_opacity=0.0)
+        self._hide_timer.start(duration_ms)
+
+    def _reposition(self) -> None:
+        p = self.parentWidget()
+        if p is None:
+            return
+        x = max(16, (p.width() - self.width()) // 2)
+        y = max(16, p.height() - self.height() - 28)
+        self.move(x, y)
+
+    def _fade_out(self) -> None:
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(1.0)
+        self.setGraphicsEffect(effect)
+        anim = QPropertyAnimation(effect, b"opacity", self)
+        anim.setDuration(200)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.Type.InCubic)
+
+        def _done() -> None:
+            self.hide()
+            if self.graphicsEffect() is effect:
+                self.setGraphicsEffect(None)
+
+        anim.finished.connect(_done)
+        self._fade_anim = anim
+        anim.start()

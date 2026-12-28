@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QCursor, QDesktopServices, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -124,8 +124,8 @@ class PosterCard(QFrame):
     clicked = Signal(object)  # Film
     watchlist_toggled = Signal(object)  # Film
 
-    POSTER_W = 216
-    POSTER_H = 306
+    POSTER_W = 200
+    POSTER_H = 286
 
     def __init__(
         self,
@@ -751,9 +751,13 @@ class DetailInspector(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("InspectorPane")
-        self.setFixedWidth(360)
+        self.setFixedWidth(342)
         self._film: Film | None = None
         self._entry: WatchlistEntry | None = None
+        self._notes_timer = QTimer(self)
+        self._notes_timer.setSingleShot(True)
+        self._notes_timer.setInterval(650)
+        self._notes_timer.timeout.connect(self._on_save_notes)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -765,13 +769,13 @@ class DetailInspector(QWidget):
 
         container = QWidget()
         container.setObjectName("InspectorBody")
-        container.setMaximumWidth(346)
+        container.setMaximumWidth(332)
         container.setStyleSheet(f"QWidget#InspectorBody {{ background: {PALETTE['rail']}; }}")
         scroll.setWidget(container)
 
         self._layout = QVBoxLayout(container)
-        self._layout.setContentsMargins(20, 20, 20, 24)
-        self._layout.setSpacing(12)
+        self._layout.setContentsMargins(18, 16, 18, 18)
+        self._layout.setSpacing(10)
 
         self.empty_label = QLabel(
             "Select any film to view its dossier, synopsis, personal rating, and similar titles."
@@ -793,7 +797,7 @@ class DetailInspector(QWidget):
 
         # Poster
         self.poster_lbl = QLabel()
-        self.poster_lbl.setFixedSize(172, 254)
+        self.poster_lbl.setFixedSize(148, 218)
         self.poster_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.poster_lbl.setStyleSheet("background: transparent; border: none;")
         poster_row = QHBoxLayout()
@@ -807,7 +811,7 @@ class DetailInspector(QWidget):
         self.title_lbl.setWordWrap(True)
         self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.title_lbl.setStyleSheet(
-            f"font-family: 'Georgia', serif; font-size: 20px; font-weight: 700; "
+            f"font-family: 'Georgia', serif; font-size: 18px; font-weight: 700; "
             f"color: {PALETTE['text']}; background: transparent;"
         )
         c_layout.addWidget(self.title_lbl)
@@ -890,35 +894,34 @@ class DetailInspector(QWidget):
         c_layout.addWidget(self.star_bar)
 
         self.notes_edit = QPlainTextEdit()
-        self.notes_edit.setPlaceholderText("Add personal notes or who recommended this...")
-        self.notes_edit.setFixedHeight(72)
+        self.notes_edit.setPlaceholderText("Personal notes (auto-saved)...")
+        self.notes_edit.setFixedHeight(64)
+        self.notes_edit.textChanged.connect(self._schedule_notes_autosave)
         c_layout.addWidget(self.notes_edit)
 
-        self.save_notes_btn = QPushButton("Save Notes")
-        self.save_notes_btn.setIcon(svg_icon("save", PALETTE["text"], 14))
-        self.save_notes_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.save_notes_btn.clicked.connect(self._on_save_notes)
-        c_layout.addWidget(self.save_notes_btn)
-
-        self.similar_btn = QPushButton("Find Similar Films")
-        self.similar_btn.setIcon(svg_icon("layers", PALETTE["text"], 14))
+        # Compact 3-button bottom action strip (Similar / IMDb / Hide)
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(6)
+        self.similar_btn = QPushButton("Similar")
+        self.similar_btn.setIcon(svg_icon("layers", PALETTE["text"], 13))
+        self.similar_btn.setToolTip("Find similar movies")
         self.similar_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.similar_btn.clicked.connect(
             lambda: self._film and self.find_similar_requested.emit(self._film)
         )
-        c_layout.addWidget(self.similar_btn)
+        bottom_row.addWidget(self.similar_btn, 1)
 
-        bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(8)
-        self.imdb_btn = QPushButton("Open IMDb")
-        self.imdb_btn.setIcon(svg_icon("external-link", PALETTE["text"], 14))
+        self.imdb_btn = QPushButton("IMDb")
+        self.imdb_btn.setIcon(svg_icon("external-link", PALETTE["text"], 13))
+        self.imdb_btn.setToolTip("Open IMDb page in browser")
         self.imdb_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.imdb_btn.clicked.connect(self._open_imdb)
         bottom_row.addWidget(self.imdb_btn, 1)
 
         self.dismiss_btn = QPushButton("Hide")
         self.dismiss_btn.setObjectName("DangerButton")
-        self.dismiss_btn.setIcon(svg_icon("eye-off", PALETTE["crimson"], 14))
+        self.dismiss_btn.setIcon(svg_icon("eye-off", PALETTE["crimson"], 13))
+        self.dismiss_btn.setToolTip("Hide from Counsel recommendations")
         self.dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.dismiss_btn.clicked.connect(
             lambda: self._film and self.dismiss_requested.emit(self._film)
@@ -979,9 +982,10 @@ class DetailInspector(QWidget):
         if animate and film_changed:
             fade_in_widget(self.content, duration_ms=160, start_opacity=0.2)
 
+        self._notes_timer.stop()
         self.poster_lbl.setPixmap(
             _rounded_cover_pixmap(
-                render_placeholder_poster(film, 172, 254).toImage(), 172, 254, radius=8
+                render_placeholder_poster(film, 148, 218).toImage(), 148, 218, radius=8
             )
         )
         self.title_lbl.setText(film.title)
@@ -1015,7 +1019,9 @@ class DetailInspector(QWidget):
                 else svg_icon("check-circle", PALETTE["sage"], 14)
             )
             self.star_bar.set_rating(entry.user_rating)
+            self.notes_edit.blockSignals(True)
             self.notes_edit.setPlainText(entry.notes)
+            self.notes_edit.blockSignals(False)
         else:
             self.watchlist_btn.setText("Watchlist")
             self.watchlist_btn.setObjectName("PrimaryButton")
@@ -1023,7 +1029,9 @@ class DetailInspector(QWidget):
             self.watched_btn.setText("Mark Watched")
             self.watched_btn.setIcon(svg_icon("check-circle", PALETTE["text"], 14))
             self.star_bar.set_rating(None)
+            self.notes_edit.blockSignals(True)
             self.notes_edit.setPlainText("")
+            self.notes_edit.blockSignals(False)
 
         self.watchlist_btn.style().unpolish(self.watchlist_btn)
         self.watchlist_btn.style().polish(self.watchlist_btn)
@@ -1047,9 +1055,13 @@ class DetailInspector(QWidget):
     def set_poster_image(self, imdb_id: str, img: QImage, *, animate: bool = True) -> None:
         if not self._film or self._film.imdb_id != imdb_id or img.isNull():
             return
-        self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 172, 254, radius=8))
+        self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 148, 218, radius=8))
         if animate:
             fade_in_widget(self.poster_lbl, duration_ms=200, start_opacity=0.3)
+
+    def _schedule_notes_autosave(self) -> None:
+        if self._film is not None:
+            self._notes_timer.start()
 
     def _on_watchlist_click(self) -> None:
         if not self._film:

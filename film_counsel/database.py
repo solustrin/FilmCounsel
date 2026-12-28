@@ -31,6 +31,9 @@ class FilmDatabase:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-16000")
         conn.execute("PRAGMA foreign_keys=ON")
         try:
             with conn:
@@ -66,11 +69,12 @@ class FilmDatabase:
                     FOREIGN KEY (imdb_id) REFERENCES films(imdb_id) ON DELETE CASCADE
                 );
 
-                CREATE INDEX IF NOT EXISTS idx_film_genres_genre ON film_genres(genre);
+                CREATE INDEX IF NOT EXISTS idx_film_genres_genre ON film_genres(genre, imdb_id);
                 CREATE INDEX IF NOT EXISTS idx_films_rating ON films(rating DESC);
                 CREATE INDEX IF NOT EXISTS idx_films_votes ON films(votes DESC);
                 CREATE INDEX IF NOT EXISTS idx_films_year ON films(year DESC);
-                CREATE INDEX IF NOT EXISTS idx_films_score ON films(counsel_score DESC);
+                CREATE INDEX IF NOT EXISTS idx_films_score ON films(counsel_score DESC, votes DESC);
+                CREATE INDEX IF NOT EXISTS idx_films_runtime ON films(runtime_min);
                 CREATE INDEX IF NOT EXISTS idx_films_title ON films(title COLLATE NOCASE);
 
                 CREATE TABLE IF NOT EXISTS watchlist (
@@ -168,94 +172,87 @@ class FilmDatabase:
         return round(score, 4)
 
     def upsert_films(self, films: Iterable[Film], preserve_enrichment: bool = True) -> int:
-        """Bulk insert or update films efficiently inside a single transaction."""
+        """Bulk insert or update films efficiently using executemany in one transaction."""
         now = _utc_now()
         batch = list(films)
         if not batch:
             return 0
 
-        with self._lock, self._connect() as conn:
-            for film in batch:
-                genres_tuple = tuple(g.strip() for g in film.genres if g.strip())
-                genres_csv = ",".join(genres_tuple)
-                score = (
-                    film.counsel_score
-                    if film.counsel_score > 0
-                    else self.compute_counsel_score(film.rating, film.votes)
-                )
-                if preserve_enrichment:
-                    conn.execute(
-                        """
-                        INSERT INTO films (
-                            imdb_id, title, year, rating, votes, runtime_min, genres_csv,
-                            overview, director, poster_url, content_rating, source,
-                            counsel_score, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(imdb_id) DO UPDATE SET
-                            title = excluded.title,
-                            year = COALESCE(excluded.year, films.year),
-                            rating = COALESCE(excluded.rating, films.rating),
-                            votes = CASE WHEN excluded.votes > 0 THEN excluded.votes ELSE films.votes END,
-                            runtime_min = COALESCE(excluded.runtime_min, films.runtime_min),
-                            genres_csv = CASE WHEN excluded.genres_csv != '' THEN excluded.genres_csv ELSE films.genres_csv END,
-                            overview = CASE WHEN excluded.overview != '' THEN excluded.overview ELSE films.overview END,
-                            director = CASE WHEN excluded.director != '' THEN excluded.director ELSE films.director END,
-                            poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE films.poster_url END,
-                            content_rating = CASE WHEN excluded.content_rating != '' THEN excluded.content_rating ELSE films.content_rating END,
-                            source = excluded.source,
-                            counsel_score = excluded.counsel_score,
-                            updated_at = excluded.updated_at
-                        """,
-                        (
-                            film.imdb_id,
-                            film.title,
-                            film.year,
-                            film.rating,
-                            film.votes,
-                            film.runtime_min,
-                            genres_csv,
-                            film.overview,
-                            film.director,
-                            film.poster_url,
-                            film.content_rating,
-                            film.source,
-                            score,
-                            now,
-                        ),
-                    )
-                else:
-                    conn.execute(
-                        """
-                        INSERT OR REPLACE INTO films (
-                            imdb_id, title, year, rating, votes, runtime_min, genres_csv,
-                            overview, director, poster_url, content_rating, source,
-                            counsel_score, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            film.imdb_id,
-                            film.title,
-                            film.year,
-                            film.rating,
-                            film.votes,
-                            film.runtime_min,
-                            genres_csv,
-                            film.overview,
-                            film.director,
-                            film.poster_url,
-                            film.content_rating,
-                            film.source,
-                            score,
-                            now,
-                        ),
-                    )
+        film_rows: list[tuple[object, ...]] = []
+        ids_with_genres: list[tuple[str]] = []
+        genre_rows: list[tuple[str, str]] = []
 
-                if genres_tuple:
-                    conn.execute("DELETE FROM film_genres WHERE imdb_id = ?", (film.imdb_id,))
-                    conn.executemany(
-                        "INSERT OR IGNORE INTO film_genres (imdb_id, genre) VALUES (?, ?)",
-                        [(film.imdb_id, genre) for genre in genres_tuple],
-                    )
+        for film in batch:
+            genres_tuple = tuple(g.strip() for g in film.genres if g.strip())
+            genres_csv = ",".join(genres_tuple)
+            score = (
+                film.counsel_score
+                if film.counsel_score > 0
+                else self.compute_counsel_score(film.rating, film.votes)
+            )
+            film_rows.append(
+                (
+                    film.imdb_id,
+                    film.title,
+                    film.year,
+                    film.rating,
+                    film.votes,
+                    film.runtime_min,
+                    genres_csv,
+                    film.overview,
+                    film.director,
+                    film.poster_url,
+                    film.content_rating,
+                    film.source,
+                    score,
+                    now,
+                )
+            )
+            if genres_tuple:
+                ids_with_genres.append((film.imdb_id,))
+                for genre in genres_tuple:
+                    genre_rows.append((film.imdb_id, genre))
+
+        insert_sql = (
+            """
+            INSERT INTO films (
+                imdb_id, title, year, rating, votes, runtime_min, genres_csv,
+                overview, director, poster_url, content_rating, source,
+                counsel_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(imdb_id) DO UPDATE SET
+                title = excluded.title,
+                year = COALESCE(excluded.year, films.year),
+                rating = COALESCE(excluded.rating, films.rating),
+                votes = CASE WHEN excluded.votes > 0 THEN excluded.votes ELSE films.votes END,
+                runtime_min = COALESCE(excluded.runtime_min, films.runtime_min),
+                genres_csv = CASE WHEN excluded.genres_csv != '' THEN excluded.genres_csv ELSE films.genres_csv END,
+                overview = CASE WHEN excluded.overview != '' THEN excluded.overview ELSE films.overview END,
+                director = CASE WHEN excluded.director != '' THEN excluded.director ELSE films.director END,
+                poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE films.poster_url END,
+                content_rating = CASE WHEN excluded.content_rating != '' THEN excluded.content_rating ELSE films.content_rating END,
+                source = excluded.source,
+                counsel_score = excluded.counsel_score,
+                updated_at = excluded.updated_at
+            """
+            if preserve_enrichment
+            else """
+            INSERT OR REPLACE INTO films (
+                imdb_id, title, year, rating, votes, runtime_min, genres_csv,
+                overview, director, poster_url, content_rating, source,
+                counsel_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+
+        with self._lock, self._connect() as conn:
+            conn.executemany(insert_sql, film_rows)
+            if ids_with_genres:
+                conn.executemany("DELETE FROM film_genres WHERE imdb_id = ?", ids_with_genres)
+                conn.executemany(
+                    "INSERT OR IGNORE INTO film_genres (imdb_id, genre) VALUES (?, ?)",
+                    genre_rows,
+                )
         return len(batch)
 
     def update_enrichment(
