@@ -45,7 +45,7 @@ from film_counsel.exporters import (
 from film_counsel.models import COUNSEL_PRESETS, Film, FilterQuery, TasteProfile
 from film_counsel.net import SafeHttpClient
 from film_counsel.providers.enrichment import FilmEnricher
-from film_counsel.providers.imdb_datasets import SyncResult
+from film_counsel.providers.imdb_datasets import CATALOG_SYNC_SCHEMA_VERSION, SyncResult
 from film_counsel.recommender import CounselEngine
 from film_counsel.ui.animations import AnimatedStackedWidget, CollapsiblePanel, fade_in_widget
 from film_counsel.ui.icons import svg_icon, svg_pixmap
@@ -122,6 +122,16 @@ class FilmCounselWindow(QMainWindow):
 
         if self._last_discover_films:
             self._select_film(self._last_discover_films[0])
+
+        # Automatically download the full movie catalog on startup if not yet synced (or needs schema upgrade)
+        if self._needs_initial_full_sync():
+            QTimer.singleShot(500, self._start_imdb_sync)
+
+    def _needs_initial_full_sync(self) -> bool:
+        if not self.settings.enable_online_enrichment:
+            return False
+        schema = self.db.get_meta("catalog_sync_schema", "")
+        return schema != CATALOG_SYNC_SCHEMA_VERSION or self.db.film_count() < 1000
 
     # ------------------------------------------------------------------
     # Root Layout
@@ -241,11 +251,19 @@ class FilmCounselWindow(QMainWindow):
         self.rail_count_lbl.setStyleSheet(
             f"font-size: 12px; color: {PALETTE['text']}; font-weight: 600; background: transparent;"
         )
+        self.rail_sync_bar = QProgressBar()
+        self.rail_sync_bar.setRange(0, 100)
+        self.rail_sync_bar.setValue(0)
+        self.rail_sync_bar.setTextVisible(False)
+        self.rail_sync_bar.setFixedHeight(5)
+        self.rail_sync_bar.setVisible(False)
+
         ver_lbl = QLabel(f"Film Counsel v{__version__}")
         ver_lbl.setStyleSheet(
             f"font-size: 10.5px; color: {PALETTE['text_muted']}; background: transparent;"
         )
         sc_layout.addWidget(self.rail_count_lbl)
+        sc_layout.addWidget(self.rail_sync_bar)
         sc_layout.addWidget(ver_lbl)
         layout.addWidget(status_card)
 
@@ -1196,7 +1214,10 @@ class FilmCounselWindow(QMainWindow):
         self.sync_progress.setVisible(True)
         self.sync_progress.setValue(4)
         self.sync_status_lbl.setVisible(True)
-        self.sync_status_lbl.setText("Connecting to datasets.imdbws.com...")
+        self.sync_status_lbl.setText("Downloading full movie catalog...")
+        self.rail_sync_bar.setVisible(True)
+        self.rail_sync_bar.setValue(4)
+        self.rail_count_lbl.setText("Updating catalog...")
 
         worker = ImdbSyncWorker(
             self.db,
@@ -1213,14 +1234,18 @@ class FilmCounselWindow(QMainWindow):
         self.sync_progress.setMaximum(max(1, total))
         self.sync_progress.setValue(current)
         self.sync_status_lbl.setText(stage)
+        self.rail_sync_bar.setMaximum(max(1, total))
+        self.rail_sync_bar.setValue(current)
+        self.rail_count_lbl.setText(f"Updating catalog... {current}%")
 
     def _on_sync_finished(self, result: SyncResult) -> None:
         self._sync_running = False
         self.sync_btn.setEnabled(True)
         self.sync_progress.setValue(100)
         self.sync_status_lbl.setText(
-            f"Complete — indexed {result.films_indexed:,} official feature films locally."
+            f"Complete — {result.films_indexed:,} titles ready in your catalog."
         )
+        self.rail_sync_bar.setVisible(False)
         self.refresh_data_stats()
         self.refresh_discover(log_session=False)
         self.refresh_counsel()
@@ -1228,7 +1253,9 @@ class FilmCounselWindow(QMainWindow):
     def _on_sync_failed(self, error_msg: str) -> None:
         self._sync_running = False
         self.sync_btn.setEnabled(True)
-        self.sync_status_lbl.setText(f"Sync paused: {error_msg}")
+        self.rail_sync_bar.setVisible(False)
+        self.refresh_data_stats()
+        self.sync_status_lbl.setText(f"Update paused: {error_msg}")
 
     def _save_settings(self) -> None:
         self.settings.enable_online_enrichment = self.enrichment_chk.isChecked()

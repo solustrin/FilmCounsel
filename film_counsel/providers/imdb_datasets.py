@@ -18,6 +18,11 @@ from film_counsel.net import SafeHttpClient
 
 IMDB_RATINGS_URL = "https://datasets.imdbws.com/title.ratings.tsv.gz"
 IMDB_BASICS_URL = "https://datasets.imdbws.com/title.basics.tsv.gz"
+CATALOG_SYNC_SCHEMA_VERSION = "2"
+
+# Genres in IMDb's taxonomy that primarily live under TV/special titleTypes
+BROADCAST_GENRES: frozenset[str] = frozenset({"Talk-Show", "Game-Show", "Reality-TV", "News"})
+BROADCAST_TITLE_TYPES: frozenset[str] = frozenset({"tvSeries", "tvMiniSeries", "tvSpecial", "tvMovie"})
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -65,13 +70,18 @@ def parse_basics_stream(
     gzip_stream: io.BufferedIOBase,
     ratings: dict[str, tuple[float, int]],
     *,
-    include_tv_movies: bool = False,
+    include_tv_movies: bool = True,
     on_batch: Callable[[list[Film]], None] | None = None,
     batch_size: int = 2000,
     on_progress: Callable[[int, int], None] | None = None,
 ) -> int:
-    """Stream-parse title.basics.tsv.gz, joining against filtered ratings in O(1)."""
-    allowed_types = {"movie", "tvMovie"} if include_tv_movies else {"movie"}
+    """Stream-parse title.basics.tsv.gz, joining against filtered ratings in O(1).
+
+    Includes all feature films (and optional TV movies), plus TV/special titles
+    belonging to broadcast genres (Talk-Show, Game-Show, Reality-TV, News) so
+    no genre category is left empty after a full catalog update.
+    """
+    allowed_movie_types = {"movie", "tvMovie"} if include_tv_movies else {"movie"}
     indexed = 0
     batch: list[Film] = []
 
@@ -88,10 +98,23 @@ def parse_basics_stream(
             rating_info = ratings.get(tconst)
             if rating_info is None:
                 continue
-            title_type = parts[1]
-            if title_type not in allowed_types:
-                continue
             if parts[4] == "1":  # Skip adult titles
+                continue
+
+            title_type = parts[1]
+            genres_raw = parts[8]
+            genres = (
+                tuple(g.strip() for g in genres_raw.split(",") if g.strip() and g != "\\N")
+                if genres_raw and genres_raw != "\\N"
+                else ()
+            )
+
+            is_allowed_movie = title_type in allowed_movie_types
+            is_broadcast_genre_title = (
+                title_type in BROADCAST_TITLE_TYPES
+                and any(g in BROADCAST_GENRES for g in genres)
+            )
+            if not is_allowed_movie and not is_broadcast_genre_title:
                 continue
 
             primary_title = parts[2].strip()
@@ -100,12 +123,6 @@ def parse_basics_stream(
 
             year = _safe_int(parts[5])
             runtime = _safe_int(parts[7])
-            genres_raw = parts[8]
-            genres = (
-                tuple(g.strip() for g in genres_raw.split(",") if g.strip() and g != "\\N")
-                if genres_raw and genres_raw != "\\N"
-                else ()
-            )
             rating_val, votes_val = rating_info
             batch.append(
                 Film(
@@ -138,28 +155,28 @@ def sync_official_imdb_datasets(
     db: FilmDatabase,
     http: SafeHttpClient,
     *,
-    min_votes: int = 5000,
-    include_tv_movies: bool = False,
+    min_votes: int = 1500,
+    include_tv_movies: bool = True,
     progress: ProgressCallback | None = None,
 ) -> SyncResult:
-    """Download and index official IMDb non-commercial TSV.gz datasets into SQLite."""
+    """Download and index the full IMDb title catalog into local SQLite."""
     def emit(stage: str, current: int, total: int) -> None:
         if progress:
             progress(stage, current, total)
 
-    emit("Downloading official IMDb ratings dataset...", 5, 100)
+    emit("Downloading movie ratings...", 5, 100)
     with http.stream_get(IMDB_RATINGS_URL, timeout=45.0) as resp:
         resp.raw.decode_content = False
         ratings = parse_ratings_stream(
             resp.raw,
             min_votes=min_votes,
             on_progress=lambda rows: emit(
-                f"Reading ratings ({rows:,} rows scanned)...", 15, 100
+                f"Reading ratings ({rows:,} scanned)...", 15, 100
             ),
         )
 
     emit(
-        f"Loaded {len(ratings):,} qualified ratings. Streaming official title basics...",
+        f"Loaded {len(ratings):,} ratings. Downloading full catalog...",
         25,
         100,
     )
@@ -176,7 +193,7 @@ def sync_official_imdb_datasets(
             on_batch=write_batch,
             batch_size=2500,
             on_progress=lambda scanned, found: emit(
-                f"Indexing films ({found:,} matched from {scanned:,} titles)...",
+                f"Indexing catalog ({found:,} titles added)...",
                 min(95, 25 + int((scanned / 11_000_000) * 68)),
                 100,
             ),
@@ -185,8 +202,9 @@ def sync_official_imdb_datasets(
     from datetime import datetime, timezone
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    db.set_meta("last_imdb_sync", f"{stamp} ({total_indexed:,} films, >= {min_votes:,} votes)")
-    emit(f"Sync complete: {total_indexed:,} films ready offline.", 100, 100)
+    db.set_meta("last_imdb_sync", f"{stamp} ({total_indexed:,} titles, >= {min_votes:,} votes)")
+    db.set_meta("catalog_sync_schema", CATALOG_SYNC_SCHEMA_VERSION)
+    emit(f"Catalog updated: {total_indexed:,} titles ready.", 100, 100)
     return SyncResult(
         ratings_loaded=len(ratings),
         films_indexed=total_indexed,

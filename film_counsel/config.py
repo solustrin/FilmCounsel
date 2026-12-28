@@ -39,8 +39,8 @@ class AppSettings:
     """Persistent user preferences for Film Counsel."""
 
     tmdb_api_key: str = ""
-    min_votes_sync: int = 5000
-    include_tv_movies: bool = False
+    min_votes_sync: int = 1500
+    include_tv_movies: bool = True
     enable_online_enrichment: bool = True
     cache_ttl_hours: int = 168  # 7 days
     default_result_limit: int = 36
