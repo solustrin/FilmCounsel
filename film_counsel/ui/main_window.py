@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThreadPool, QTimer
@@ -10,7 +11,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -76,6 +76,10 @@ class FilmCounselWindow(QMainWindow):
 
         self._poster_cache: dict[str, QImage] = {}
         self._poster_inflight: set[str] = set()
+        self._enrich_queue: deque[tuple[Film, bool]] = deque()
+        self._enrich_inflight: set[str] = set()
+        self._enrich_attempted: set[str] = set()
+        self._max_bg_enrich_concurrency = 2
         self._active_cards: dict[str, list[FilmCard]] = {}
         self._selected_imdb_id: str | None = None
         self._last_discover_films: list[Film] = []
@@ -280,50 +284,67 @@ class FilmCounselWindow(QMainWindow):
         fb_layout.setContentsMargins(12, 12, 12, 12)
         fb_layout.setSpacing(10)
 
+        # Row 1: Full-width search input
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Search by film title, director, or synopsis...")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
+        fb_layout.addWidget(self.search_input)
+
+        # Row 2: Spacious filter & sort dropdowns
         top_controls = QHBoxLayout()
         top_controls.setSpacing(8)
-
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search title, director, or synopsis...")
-        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
-        top_controls.addWidget(self.search_input, 2)
 
         self.sort_combo = QComboBox()
         for key, label in SORT_OPTIONS:
             self.sort_combo.addItem(label, key)
+        self.sort_combo.setToolTip(
+            "Counsel Score uses IMDb's Bayesian weighted rating formula to balance raw rating with vote confidence."
+        )
         self.sort_combo.currentIndexChanged.connect(lambda _: self.refresh_discover())
-        top_controls.addWidget(self.sort_combo)
+        top_controls.addWidget(self.sort_combo, 2)
 
         self.order_combo = QComboBox()
         self.order_combo.addItem("Descending", "desc")
         self.order_combo.addItem("Ascending", "asc")
         self.order_combo.currentIndexChanged.connect(lambda _: self.refresh_discover())
-        top_controls.addWidget(self.order_combo)
+        top_controls.addWidget(self.order_combo, 1)
 
-        self.min_rating_spin = QDoubleSpinBox()
-        self.min_rating_spin.setPrefix("Min ★ ")
-        self.min_rating_spin.setRange(0.0, 9.5)
-        self.min_rating_spin.setSingleStep(0.5)
-        self.min_rating_spin.setValue(0.0)
-        self.min_rating_spin.valueChanged.connect(lambda _: self.refresh_discover())
-        top_controls.addWidget(self.min_rating_spin)
+        self.min_rating_combo = QComboBox()
+        for label, val in (
+            ("Min ★: Any", 0.0),
+            ("Min ★ 6.0+", 6.0),
+            ("Min ★ 6.5+", 6.5),
+            ("Min ★ 7.0+", 7.0),
+            ("Min ★ 7.5+", 7.5),
+            ("Min ★ 8.0+", 8.0),
+            ("Min ★ 8.5+", 8.5),
+            ("Min ★ 9.0+", 9.0),
+        ):
+            self.min_rating_combo.addItem(label, val)
+        self.min_rating_combo.currentIndexChanged.connect(lambda _: self.refresh_discover())
+        top_controls.addWidget(self.min_rating_combo, 1)
 
-        self.max_runtime_spin = QSpinBox()
-        self.max_runtime_spin.setPrefix("Max ")
-        self.max_runtime_spin.setSuffix("m")
-        self.max_runtime_spin.setSpecialValueText("Any length")
-        self.max_runtime_spin.setRange(0, 360)
-        self.max_runtime_spin.setSingleStep(15)
-        self.max_runtime_spin.setValue(0)
-        self.max_runtime_spin.valueChanged.connect(lambda _: self.refresh_discover())
-        top_controls.addWidget(self.max_runtime_spin)
+        self.max_runtime_combo = QComboBox()
+        for label, mins in (
+            ("Length: Any", 0),
+            ("≤ 90 min (1h 30m)", 90),
+            ("≤ 105 min (1h 45m)", 105),
+            ("≤ 120 min (2h)", 120),
+            ("≤ 150 min (2h 30m)", 150),
+            ("≤ 180 min (3h)", 180),
+            ("≤ 210 min (3h 30m)", 210),
+        ):
+            self.max_runtime_combo.addItem(label, mins)
+        self.max_runtime_combo.currentIndexChanged.connect(lambda _: self.refresh_discover())
+        top_controls.addWidget(self.max_runtime_combo, 2)
 
         self.limit_combo = QComboBox()
         for lim in (20, 36, 60, 100):
             self.limit_combo.addItem(f"Top {lim}", lim)
         self.limit_combo.setCurrentIndex(1)
         self.limit_combo.currentIndexChanged.connect(lambda _: self.refresh_discover())
-        top_controls.addWidget(self.limit_combo)
+        top_controls.addWidget(self.limit_combo, 1)
         fb_layout.addLayout(top_controls)
 
         # Collapsible Genres Header + Bar
@@ -394,12 +415,12 @@ class FilmCounselWindow(QMainWindow):
         self.search_input.blockSignals(True)
         self.search_input.clear()
         self.search_input.blockSignals(False)
-        self.min_rating_spin.blockSignals(True)
-        self.min_rating_spin.setValue(0.0)
-        self.min_rating_spin.blockSignals(False)
-        self.max_runtime_spin.blockSignals(True)
-        self.max_runtime_spin.setValue(0)
-        self.max_runtime_spin.blockSignals(False)
+        self.min_rating_combo.blockSignals(True)
+        self.min_rating_combo.setCurrentIndex(0)
+        self.min_rating_combo.blockSignals(False)
+        self.max_runtime_combo.blockSignals(True)
+        self.max_runtime_combo.setCurrentIndex(0)
+        self.max_runtime_combo.blockSignals(False)
         self.sort_combo.setCurrentIndex(0)
         self.order_combo.setCurrentIndex(0)
         self.genre_bar.clear_selection()
@@ -412,12 +433,14 @@ class FilmCounselWindow(QMainWindow):
         self._log_current_discover_session()
 
     def refresh_discover(self, log_session: bool = False) -> None:
+        min_r = float(self.min_rating_combo.currentData() or 0.0)
+        max_rt = int(self.max_runtime_combo.currentData() or 0)
         query = FilterQuery(
             search=self.search_input.text().strip(),
             genres=self.genre_bar.selected_genres(),
             genre_match_all=self.match_all_chk.isChecked(),
-            min_rating=self.min_rating_spin.value() if self.min_rating_spin.value() > 0 else None,
-            max_runtime=self.max_runtime_spin.value() if self.max_runtime_spin.value() > 0 else None,
+            min_rating=min_r if min_r > 0 else None,
+            max_runtime=max_rt if max_rt > 0 else None,
             sort_by=str(self.sort_combo.currentData()),
             order=str(self.order_combo.currentData()),
             limit=int(self.limit_combo.currentData()),
@@ -1052,6 +1075,7 @@ class FilmCounselWindow(QMainWindow):
             return
 
         wl_map = self.db.get_watchlist_map()
+        missing_covers: list[Film] = []
         for idx, film in enumerate(films):
             entry = wl_map.get(film.imdb_id)
             card = FilmCard(
@@ -1071,8 +1095,18 @@ class FilmCounselWindow(QMainWindow):
                 card.set_poster_image(self._poster_cache[film.imdb_id])
             elif film.poster_url:
                 self._queue_poster_fetch(film.imdb_id, film.poster_url)
+            elif (
+                self.settings.enable_online_enrichment
+                and film.imdb_id not in self._enrich_attempted
+                and film.imdb_id not in self._enrich_inflight
+            ):
+                missing_covers.append(film)
 
         grid.setRowStretch((len(films) // columns) + 1, 1)
+
+        # Politely pre-fetch visible covers in background (cached in SQLite so each film is fetched once)
+        if missing_covers:
+            self._queue_background_enrichment(missing_covers[:24])
 
     def _select_film(self, film: Film) -> None:
         self._selected_imdb_id = film.imdb_id
@@ -1091,17 +1125,59 @@ class FilmCounselWindow(QMainWindow):
             self._queue_poster_fetch(fresh.imdb_id, fresh.poster_url)
 
         if self.settings.enable_online_enrichment and (not fresh.poster_url or not fresh.overview):
-            worker = EnrichFilmWorker(self.enricher, fresh, allow_network=True)
+            self._queue_background_enrichment([fresh], priority=True, cover_only=False)
+
+    def _queue_background_enrichment(
+        self,
+        films: list[Film],
+        *,
+        priority: bool = False,
+        cover_only: bool = True,
+    ) -> None:
+        queued_ids = {f.imdb_id for f, _ in self._enrich_queue}
+        for film in films:
+            if film.imdb_id in self._enrich_inflight:
+                continue
+            if not priority and (film.imdb_id in self._enrich_attempted or film.imdb_id in queued_ids):
+                continue
+            if priority:
+                self._enrich_queue.appendleft((film, cover_only))
+            else:
+                self._enrich_queue.append((film, cover_only))
+            queued_ids.add(film.imdb_id)
+        self._drain_enrich_queue()
+
+    def _drain_enrich_queue(self) -> None:
+        while (
+            len(self._enrich_inflight) < self._max_bg_enrich_concurrency
+            and self._enrich_queue
+        ):
+            film, cover_only = self._enrich_queue.popleft()
+            if film.imdb_id in self._enrich_inflight:
+                continue
+            self._enrich_inflight.add(film.imdb_id)
+            self._enrich_attempted.add(film.imdb_id)
+            worker = EnrichFilmWorker(
+                self.enricher,
+                film,
+                allow_network=self.settings.enable_online_enrichment,
+                cover_only=cover_only,
+            )
             worker.signals.finished.connect(self._on_film_enriched)
             self.pool.start(worker)
 
     def _on_film_enriched(self, updated: Film) -> None:
+        self._enrich_inflight.discard(updated.imdb_id)
         self.inspector.update_film_enrichment(updated)
         if updated.poster_url:
             if updated.imdb_id in self._poster_cache:
                 self.inspector.set_poster_image(updated.imdb_id, self._poster_cache[updated.imdb_id])
+                self._prune_dead_card_refs()
+                for card in self._active_cards.get(updated.imdb_id, []):
+                    card.set_poster_image(self._poster_cache[updated.imdb_id])
             else:
                 self._queue_poster_fetch(updated.imdb_id, updated.poster_url)
+        self._drain_enrich_queue()
 
     def _queue_poster_fetch(self, imdb_id: str, poster_url: str) -> None:
         if not poster_url or imdb_id in self._poster_cache or imdb_id in self._poster_inflight:

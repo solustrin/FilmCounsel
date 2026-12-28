@@ -28,41 +28,55 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     app.setStyleSheet(APP_STYLESHEET)
 
     root = data_dir or get_app_data_dir()
-    splash = None
-    if not no_splash:
-        splash = FilmCounselSplash()
-        splash.show_animated()
-        splash.set_progress(0.18, "Loading settings and local index...")
-        app.processEvents()
 
-    settings = AppSettings.load(root)
-    db = FilmDatabase(root / "catalog.db")
-    if splash:
-        splash.set_progress(0.52, "Preparing curated cinema catalog...")
-        app.processEvents()
-    ensure_seeded(db)
-
-    http = SafeHttpClient(
-        root / "http_cache.db",
-        default_ttl_seconds=settings.cache_ttl_hours * 3600,
-    )
-    if splash:
-        splash.set_progress(0.84, "Initializing Counsel recommendation engine...")
-        app.processEvents()
-
-    window = FilmCounselWindow(db=db, http=http, settings=settings, data_dir=root)
-
-    if splash:
-        splash.set_progress(1.0, "Ready.")
-        app.processEvents()
-
-        def finish_boot() -> None:
-            window.show()
-            splash.close()
-
-        QTimer.singleShot(850, finish_boot)
-    else:
+    if no_splash:
+        settings = AppSettings.load(root)
+        db = FilmDatabase(root / "catalog.db")
+        ensure_seeded(db)
+        http = SafeHttpClient(
+            root / "http_cache.db",
+            default_ttl_seconds=settings.cache_ttl_hours * 3600,
+        )
+        window = FilmCounselWindow(db=db, http=http, settings=settings, data_dir=root)
         window.show()
+        return app.exec()
+
+    # Run staged startup inside the live Qt event loop so the 60 FPS assembling logo plays smoothly
+    splash = FilmCounselSplash()
+    splash.show_animated()
+    splash.set_progress(0.12, "Loading preferences & local catalog...")
+
+    boot_state: dict[str, object] = {}
+
+    def step_load_db() -> None:
+        settings = AppSettings.load(root)
+        db = FilmDatabase(root / "catalog.db")
+        ensure_seeded(db)
+        boot_state["settings"] = settings
+        boot_state["db"] = db
+        splash.set_progress(0.45, "Initializing ban-safe HTTP cache & rate limiter...")
+        QTimer.singleShot(120, step_build_window)
+
+    def step_build_window() -> None:
+        settings: AppSettings = boot_state["settings"]  # type: ignore[assignment]
+        db: FilmDatabase = boot_state["db"]  # type: ignore[assignment]
+        http = SafeHttpClient(
+            root / "http_cache.db",
+            default_ttl_seconds=settings.cache_ttl_hours * 3600,
+        )
+        splash.set_progress(0.76, "Assembling Counsel recommendation engine...")
+        window = FilmCounselWindow(db=db, http=http, settings=settings, data_dir=root)
+        boot_state["window"] = window
+        splash.set_progress(1.0, "Ready.")
+
+    def on_splash_done() -> None:
+        window = boot_state.get("window")
+        if isinstance(window, FilmCounselWindow):
+            window.show()
+        splash.close()
+
+    splash.animation_finished.connect(on_splash_done)
+    QTimer.singleShot(90, step_load_db)
 
     return app.exec()
 

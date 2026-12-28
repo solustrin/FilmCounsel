@@ -300,8 +300,9 @@ class DetailInspector(QWidget):
         outer.addWidget(scroll)
 
         container = QWidget()
+        container.setObjectName("InspectorBody")
         container.setMaximumWidth(346)
-        container.setStyleSheet(f"background: {PALETTE['rail']};")
+        container.setStyleSheet(f"QWidget#InspectorBody {{ background: {PALETTE['rail']}; }}")
         scroll.setWidget(container)
 
         self._layout = QVBoxLayout(container)
@@ -321,7 +322,8 @@ class DetailInspector(QWidget):
 
         # Detail content container
         self.content = QWidget()
-        self.content.setStyleSheet("background: transparent;")
+        self.content.setObjectName("InspectorInner")
+        self.content.setStyleSheet("QWidget#InspectorInner { background: transparent; }")
         self.content.setVisible(False)
         c_layout = QVBoxLayout(self.content)
         c_layout.setContentsMargins(0, 0, 0, 0)
@@ -371,9 +373,13 @@ class DetailInspector(QWidget):
         stats_box.setObjectName("PanelBox")
         stats_layout = QHBoxLayout(stats_box)
         stats_layout.setContentsMargins(10, 10, 10, 10)
-        self.imdb_stat = self._make_stat_col("IMDb")
-        self.counsel_stat = self._make_stat_col("Counsel")
-        self.votes_stat = self._make_stat_col("Votes")
+        self.imdb_stat = self._make_stat_col("IMDb", "Raw average IMDb user rating (out of 10).")
+        self.counsel_stat = self._make_stat_col(
+            "Counsel",
+            "Counsel Score: IMDb Bayesian weighted rating that balances rating with vote count "
+            "so high-vote classics rank reliably above low-vote outliers.",
+        )
+        self.votes_stat = self._make_stat_col("Votes", "Total number of user ratings on IMDb.")
         stats_layout.addLayout(self.imdb_stat[0])
         stats_layout.addLayout(self.counsel_stat[0])
         stats_layout.addLayout(self.votes_stat[0])
@@ -461,7 +467,7 @@ class DetailInspector(QWidget):
         self._layout.addStretch(1)
 
     @staticmethod
-    def _make_stat_col(caption: str) -> tuple[QVBoxLayout, QLabel]:
+    def _make_stat_col(caption: str, tooltip: str = "") -> tuple[QVBoxLayout, QLabel]:
         col = QVBoxLayout()
         col.setSpacing(2)
         val_lbl = QLabel("—")
@@ -475,6 +481,9 @@ class DetailInspector(QWidget):
             f"font-size: 10px; font-weight: 600; color: {PALETTE['text_muted']}; "
             f"letter-spacing: 0.9px; background: transparent;"
         )
+        if tooltip:
+            val_lbl.setToolTip(tooltip)
+            cap_lbl.setToolTip(tooltip)
         col.addWidget(val_lbl)
         col.addWidget(cap_lbl)
         return col, val_lbl

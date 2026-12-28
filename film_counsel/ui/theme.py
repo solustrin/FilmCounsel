@@ -324,9 +324,70 @@ QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTe
     border: 1px solid {PALETTE['gold']};
 }}
 
+QComboBox {{
+    padding-right: 26px;
+}}
+
 QComboBox::drop-down {{
-    border: none;
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    border-left: 1px solid {PALETTE['border']};
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+    background-color: {PALETTE['surface_alt']};
+}}
+
+QComboBox::down-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 6px solid {PALETTE['gold']};
+}}
+
+QSpinBox, QDoubleSpinBox {{
+    padding-right: 24px;
+}}
+
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
     width: 22px;
+    border-left: 1px solid {PALETTE['border']};
+    border-bottom: 1px solid {PALETTE['border']};
+    border-top-right-radius: 6px;
+    background-color: {PALETTE['surface_alt']};
+}}
+
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 22px;
+    border-left: 1px solid {PALETTE['border']};
+    border-bottom-right-radius: 6px;
+    background-color: {PALETTE['surface_alt']};
+}}
+
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: {PALETTE['surface_hover']};
+}}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-bottom: 5px solid {PALETTE['gold']};
+}}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    width: 0px;
+    height: 0px;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid {PALETTE['gold']};
 }}
 
 QComboBox QAbstractItemView {{
@@ -335,6 +396,7 @@ QComboBox QAbstractItemView {{
     border: 1px solid {PALETTE['border_strong']};
     selection-background-color: {PALETTE['gold_soft']};
     selection-color: {PALETTE['gold']};
+    padding: 4px;
 }}
 
 QFrame#FilmCard {{

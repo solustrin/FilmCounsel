@@ -38,9 +38,17 @@ class FilmEnricher:
     def set_tmdb_key(self, api_key: str) -> None:
         self.tmdb = TmdbProvider(api_key, self.http)
 
-    def enrich_film(self, film: Film, *, allow_network: bool = True) -> Film:
+    def enrich_film(
+        self,
+        film: Film,
+        *,
+        allow_network: bool = True,
+        cover_only: bool = False,
+    ) -> Film:
         """Populate missing overview, director, content_rating, and poster_url safely."""
         if not allow_network:
+            return film
+        if cover_only and film.poster_url:
             return film
         if film.overview and film.poster_url and film.director:
             return film
@@ -60,7 +68,7 @@ class FilmEnricher:
                 pass
 
         # 2. Official Apple iTunes Search API (free, no key, reliable high-res movie posters & synopses)
-        if not poster_url or not overview or not director or not content_rating:
+        if not poster_url or (not cover_only and (not overview or not director or not content_rating)):
             try:
                 itunes_info = self._lookup_itunes(film.title, film.year)
                 overview = overview or itunes_info.get("overview", "")
@@ -71,7 +79,7 @@ class FilmEnricher:
                 pass
 
         # 3. Official Wikipedia REST summary API fallback for overview/thumbnail
-        if not overview or not poster_url:
+        if not poster_url or (not cover_only and not overview):
             try:
                 wiki_info = self._lookup_wikipedia(film.title, film.year)
                 overview = overview or wiki_info.get("overview", "")

@@ -17,18 +17,30 @@ class _EnrichSignals(QObject):
 
 
 class EnrichFilmWorker(QRunnable):
-    """Enriches a film's synopsis, director, and poster URL on demand."""
+    """Enriches a film's synopsis, director, and poster URL on demand or in background."""
 
-    def __init__(self, enricher: FilmEnricher, film: Film, allow_network: bool = True) -> None:
+    def __init__(
+        self,
+        enricher: FilmEnricher,
+        film: Film,
+        *,
+        allow_network: bool = True,
+        cover_only: bool = False,
+    ) -> None:
         super().__init__()
         self.enricher = enricher
         self.film = film
         self.allow_network = allow_network
+        self.cover_only = cover_only
         self.signals = _EnrichSignals()
 
     def run(self) -> None:
         try:
-            updated = self.enricher.enrich_film(self.film, allow_network=self.allow_network)
+            updated = self.enricher.enrich_film(
+                self.film,
+                allow_network=self.allow_network,
+                cover_only=self.cover_only,
+            )
         except Exception:
             updated = self.film
         self.signals.finished.emit(updated)
