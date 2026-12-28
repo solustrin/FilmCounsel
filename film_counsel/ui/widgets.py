@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from film_counsel.config import ALL_GENRES
 from film_counsel.models import Film, TasteProfile, WatchlistEntry
+from film_counsel.ui.animations import fade_in_widget
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE, render_placeholder_poster
 
@@ -243,12 +244,14 @@ class PosterCard(QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
 
-    def set_poster_image(self, img: QImage) -> None:
+    def set_poster_image(self, img: QImage, *, animate: bool = True) -> None:
         if img.isNull():
             return
         self.poster_label.setPixmap(
             _rounded_cover_pixmap(img, self.POSTER_W, self.POSTER_H, radius=7)
         )
+        if animate:
+            fade_in_widget(self.poster_label, duration_ms=220, start_opacity=0.25)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -393,10 +396,12 @@ class FilmCard(QFrame):
         self.style().unpolish(self)
         self.style().polish(self)
 
-    def set_poster_image(self, img: QImage) -> None:
+    def set_poster_image(self, img: QImage, *, animate: bool = True) -> None:
         if img.isNull():
             return
         self.poster_label.setPixmap(_rounded_cover_pixmap(img, 56, 82, radius=5))
+        if animate:
+            fade_in_widget(self.poster_label, duration_ms=200, start_opacity=0.25)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -965,11 +970,14 @@ class DetailInspector(QWidget):
     def current_film_id(self) -> str | None:
         return self._film.imdb_id if self._film else None
 
-    def show_film(self, film: Film, entry: WatchlistEntry | None = None) -> None:
+    def show_film(self, film: Film, entry: WatchlistEntry | None = None, *, animate: bool = True) -> None:
+        film_changed = self._film is None or self._film.imdb_id != film.imdb_id
         self._film = film
         self._entry = entry
         self.empty_label.setVisible(False)
         self.content.setVisible(True)
+        if animate and film_changed:
+            fade_in_widget(self.content, duration_ms=160, start_opacity=0.2)
 
         self.poster_lbl.setPixmap(
             _rounded_cover_pixmap(
@@ -1036,10 +1044,12 @@ class DetailInspector(QWidget):
             else "No synopsis available offline. Open IMDb for full details."
         )
 
-    def set_poster_image(self, imdb_id: str, img: QImage) -> None:
+    def set_poster_image(self, imdb_id: str, img: QImage, *, animate: bool = True) -> None:
         if not self._film or self._film.imdb_id != imdb_id or img.isNull():
             return
         self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 172, 254, radius=8))
+        if animate:
+            fade_in_widget(self.poster_lbl, duration_ms=200, start_opacity=0.3)
 
     def _on_watchlist_click(self) -> None:
         if not self._film:

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "film-counsel"
 version = "2.0.0"
-description = "Ban-safe, local-first Python film recommendation system with an editorial desktop interface."
+description = "A clean Python movie recommendation and discovery desktop app."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

@@ -80,6 +80,13 @@ class FilmCounselSplash(QWidget):
         self._fade_anim.setEndValue(1.0)
         self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
+        self._fade_out_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade_out_anim.setDuration(220)
+        self._fade_out_anim.setStartValue(1.0)
+        self._fade_out_anim.setEndValue(0.0)
+        self._fade_out_anim.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._fade_out_anim.finished.connect(self.close)
+
     def show_animated(self) -> None:
         self._start_time = time.monotonic()
         self._elapsed = 0.0
@@ -88,6 +95,10 @@ class FilmCounselSplash(QWidget):
         self.show()
         self._fade_anim.start()
         self._timer.start()
+
+    def fade_out_and_close(self) -> None:
+        self._timer.stop()
+        self._fade_out_anim.start()
 
     def set_progress(self, fraction: float, status: str) -> None:
         self._target_progress = _clamp01(fraction)
@@ -188,7 +199,7 @@ class FilmCounselSplash(QWidget):
         p.drawText(
             text_x + 2,
             int(title_y + 49 + (1.0 - sub_t) * 8),
-            "CURATED CINEMA  ·  BAN-SAFE LOCAL ENGINE",
+            "CURATED CINEMA  ·  MOVIE RECOMMENDATIONS",
         )
         p.restore()
 

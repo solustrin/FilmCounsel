@@ -33,16 +33,16 @@ def run_cli(data_dir: Path | None = None) -> int:
     http = SafeHttpClient(root / "http_cache.db")
     engine = CounselEngine(db)
 
-    print(f"\n=== {__app_name__} v{__version__} (Terminal Edition — Zero-Scraping Local Engine) ===")
+    print(f"\n=== {__app_name__} v{__version__} ===")
     stats = db.catalog_stats()
-    print(f"Catalog ready: {stats['total_films']:,} films indexed offline.\n")
+    print(f"Catalog ready: {stats['total_films']:,} movies available.\n")
 
     while True:
         print("\nMain Menu")
         print("  1. Browse by Genre")
-        print("  2. Counsel Picks (Smart Recommendations)")
+        print("  2. Counsel Picks (Recommendations)")
         print("  3. View / Manage Watchlist")
-        print("  4. Sync Official IMDb Non-Commercial Dataset")
+        print("  4. Update Full Movie Catalog")
         print("  5. Import Legacy watchlist.txt")
         print("  6. Exit")
 

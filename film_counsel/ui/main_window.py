@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -48,6 +47,7 @@ from film_counsel.net import SafeHttpClient
 from film_counsel.providers.enrichment import FilmEnricher
 from film_counsel.providers.imdb_datasets import SyncResult
 from film_counsel.recommender import CounselEngine
+from film_counsel.ui.animations import AnimatedStackedWidget, CollapsiblePanel, fade_in_widget
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE
 from film_counsel.ui.widgets import (
@@ -135,7 +135,7 @@ class FilmCounselWindow(QMainWindow):
 
         root.addWidget(self._build_nav_rail())
 
-        self.stack = QStackedWidget()
+        self.stack = AnimatedStackedWidget(duration_ms=170)
         self.stack.addWidget(self._build_discover_page())   # 0
         self.stack.addWidget(self._build_counsel_page())    # 1
         self.stack.addWidget(self._build_watchlist_page())  # 2
@@ -199,7 +199,7 @@ class FilmCounselWindow(QMainWindow):
             ("Counsel Picks", "sparkles", 1),
             ("Watchlist", "bookmark", 2),
             ("History", "clock", 3),
-            ("Data && Sync", "database", 4),
+            ("Catalog", "database", 4),
         ]
         self._nav_buttons: list[QPushButton] = []
         for label, icon_name, idx in self._nav_specs:
@@ -214,7 +214,7 @@ class FilmCounselWindow(QMainWindow):
 
         layout.addStretch(1)
 
-        # Zero-scraping status badge with real shield icon
+        # Simple catalog summary card
         status_card = QFrame()
         status_card.setObjectName("PanelBox")
         sc_layout = QVBoxLayout(status_card)
@@ -224,14 +224,14 @@ class FilmCounselWindow(QMainWindow):
         mode_row = QHBoxLayout()
         mode_row.setContentsMargins(0, 0, 0, 0)
         mode_row.setSpacing(6)
-        shield_lbl = QLabel()
-        shield_lbl.setStyleSheet("background: transparent;")
-        shield_lbl.setPixmap(svg_pixmap("shield-check", PALETTE["sage"], 13))
-        mode_row.addWidget(shield_lbl)
+        film_lbl = QLabel()
+        film_lbl.setStyleSheet("background: transparent;")
+        film_lbl.setPixmap(svg_pixmap("film", PALETTE["gold"], 13))
+        mode_row.addWidget(film_lbl)
 
-        mode_lbl = QLabel("ZERO-SCRAPING")
+        mode_lbl = QLabel("CATALOG")
         mode_lbl.setStyleSheet(
-            f"font-size: 9.5px; font-weight: 700; color: {PALETTE['sage']}; "
+            f"font-size: 9.5px; font-weight: 700; color: {PALETTE['gold']}; "
             f"letter-spacing: 1.2px; background: transparent;"
         )
         mode_row.addWidget(mode_lbl, 1)
@@ -252,7 +252,7 @@ class FilmCounselWindow(QMainWindow):
         return rail
 
     def _switch_page(self, index: int) -> None:
-        self.stack.setCurrentIndex(index)
+        self.stack.setCurrentIndexAnimated(index)
         for i, btn in enumerate(self._nav_buttons):
             active = i == index
             btn.setProperty("active", active)
@@ -414,10 +414,8 @@ class FilmCounselWindow(QMainWindow):
         filter_row.addWidget(self.limit_combo, 1)
         controls_col.addLayout(filter_row)
 
-        # Collapsible Genre Drawer (collapsed by default so posters take center stage)
-        self.genre_drawer = QFrame()
-        self.genre_drawer.setObjectName("PanelBox")
-        self.genre_drawer.setVisible(False)
+        # Smoothly Collapsible Genre Drawer (collapsed by default so posters take center stage)
+        self.genre_drawer = CollapsiblePanel(duration_ms=210)
         gd_layout = QVBoxLayout(self.genre_drawer)
         gd_layout.setContentsMargins(14, 10, 14, 12)
         gd_layout.setSpacing(6)
@@ -489,9 +487,9 @@ class FilmCounselWindow(QMainWindow):
         )
 
     def _toggle_genres_panel(self) -> None:
-        visible = not self.genre_drawer.isVisible()
-        self.genre_drawer.setVisible(visible)
-        self.genre_toggle_btn.setChecked(visible)
+        expanded = not self.genre_drawer.is_expanded()
+        self.genre_drawer.set_expanded(expanded, animate=True)
+        self.genre_toggle_btn.setChecked(expanded)
 
     def _on_genres_changed(self) -> None:
         selected = self.genre_bar.selected_genres()
@@ -634,7 +632,7 @@ class FilmCounselWindow(QMainWindow):
         layout.addLayout(header)
 
         # Internal 2-state stack: 0 = Taste Calibration Gate, 1 = Unlocked Counsel Recommendations
-        self.counsel_stack = QStackedWidget()
+        self.counsel_stack = AnimatedStackedWidget(duration_ms=190)
         layout.addWidget(self.counsel_stack, 1)
 
         # State 0: Interactive Taste Calibration Interview
@@ -713,7 +711,7 @@ class FilmCounselWindow(QMainWindow):
         if self._similar_mode_film is not None:
             seed = self._similar_mode_film
             similar = self.engine.find_similar(seed, count=9)
-            self.counsel_stack.setCurrentIndex(1)
+            self.counsel_stack.setCurrentIndexAnimated(1)
             self.counsel_tagline.setText(f"Films closely related to \"{seed.title}\" ({seed.year or 'N/A'}).")
             self.taste_summary_lbl.setText(
                 f"Similarity Match: Showing {len(similar)} films sharing genres, tone, or direction with {seed.title}."
@@ -731,7 +729,7 @@ class FilmCounselWindow(QMainWindow):
                 library_count=int(status["library_count"]),
                 required=int(status["required_library"]),
             )
-            self.counsel_stack.setCurrentIndex(0)
+            self.counsel_stack.setCurrentIndexAnimated(0)
             self.counsel_tagline.setText(
                 "Tell Film Counsel what you enjoy — or save 3 films to your Watchlist — to unlock tailored picks."
             )
@@ -742,7 +740,7 @@ class FilmCounselWindow(QMainWindow):
             return
 
         # Calibrated & Unlocked
-        self.counsel_stack.setCurrentIndex(1)
+        self.counsel_stack.setCurrentIndexAnimated(1)
         self.edit_taste_btn.setText("Edit Taste")
         self.edit_taste_btn.setVisible(True)
         self.counsel_genre_combo.setVisible(True)
@@ -774,7 +772,7 @@ class FilmCounselWindow(QMainWindow):
     def _on_find_similar(self, seed_film: Film) -> None:
         self._similar_mode_film = seed_film
         self._editing_taste = False
-        self.stack.setCurrentIndex(1)
+        self.stack.setCurrentIndexAnimated(1)
         for i, btn in enumerate(self._nav_buttons):
             active = i == 1
             btn.setProperty("active", active)
@@ -1027,12 +1025,9 @@ class FilmCounselWindow(QMainWindow):
         layout.setSpacing(14)
         scroll.setWidget(body)
 
-        title = QLabel("Data & Sync")
+        title = QLabel("Catalog")
         title.setObjectName("PageTitle")
-        sub = QLabel(
-            "Film Counsel replaces brittle HTML scraping with official IMDb non-commercial datasets, "
-            "cached official APIs, rate limiting, and circuit breakers so you never get blocked."
-        )
+        sub = QLabel("Manage your movie library, expand the catalog, and configure poster lookups.")
         sub.setWordWrap(True)
         sub.setObjectName("PageSubtitle")
         layout.addWidget(title)
@@ -1044,7 +1039,7 @@ class FilmCounselWindow(QMainWindow):
         sb_layout = QVBoxLayout(stats_box)
         sb_layout.setContentsMargins(16, 14, 16, 14)
         sb_layout.setSpacing(6)
-        h1 = QLabel("LOCAL CATALOG STATUS")
+        h1 = QLabel("YOUR LIBRARY")
         h1.setObjectName("SectionHeading")
         sb_layout.addWidget(h1)
 
@@ -1056,20 +1051,19 @@ class FilmCounselWindow(QMainWindow):
         sb_layout.addWidget(self.data_stats_lbl)
         layout.addWidget(stats_box)
 
-        # Official IMDb Non-Commercial Sync Card
+        # Expand Movie Catalog Card
         sync_box = QFrame()
         sync_box.setObjectName("PanelBox")
         sy_layout = QVBoxLayout(sync_box)
         sy_layout.setContentsMargins(16, 14, 16, 14)
         sy_layout.setSpacing(10)
 
-        h2 = QLabel("OFFICIAL IMDB NON-COMMERCIAL DATASET SYNC")
+        h2 = QLabel("EXPAND MOVIE CATALOG")
         h2.setObjectName("SectionHeading")
         sy_layout.addWidget(h2)
 
         desc2 = QLabel(
-            "Stream official daily snapshots directly from datasets.imdbws.com into your local SQLite database. "
-            "Once synced, browsing 25,000+ feature films takes milliseconds and makes zero requests to imdb.com."
+            "Download the full IMDb movie catalog locally to browse 25,000+ feature films with instant search and filtering."
         )
         desc2.setWordWrap(True)
         desc2.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;")
@@ -1087,7 +1081,7 @@ class FilmCounselWindow(QMainWindow):
         self.include_tv_chk = QCheckBox("Include TV Movies")
         self.include_tv_chk.setChecked(self.settings.include_tv_movies)
 
-        self.sync_btn = QPushButton("Sync Official IMDb Dataset")
+        self.sync_btn = QPushButton("Update Full Catalog")
         self.sync_btn.setObjectName("PrimaryButton")
         self.sync_btn.setIcon(svg_icon("refresh", "#101217", 14))
         self.sync_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1112,24 +1106,23 @@ class FilmCounselWindow(QMainWindow):
         sy_layout.addWidget(self.sync_status_lbl)
         layout.addWidget(sync_box)
 
-        # Online Enrichment & TMDb Key Card
+        # Posters & Details Card
         api_box = QFrame()
         api_box.setObjectName("PanelBox")
         ap_layout = QVBoxLayout(api_box)
         ap_layout.setContentsMargins(16, 14, 16, 14)
         ap_layout.setSpacing(10)
 
-        h3 = QLabel("ONLINE ENRICHMENT & OPTIONAL TMDB API")
+        h3 = QLabel("POSTERS & DETAILS")
         h3.setObjectName("SectionHeading")
         ap_layout.addWidget(h3)
 
-        self.enrichment_chk = QCheckBox("Enable polite background poster && synopsis enrichment")
+        self.enrichment_chk = QCheckBox("Automatically fetch movie posters && synopses")
         self.enrichment_chk.setChecked(self.settings.enable_online_enrichment)
         ap_layout.addWidget(self.enrichment_chk)
 
         enrich_note = QLabel(
-            "Uses official public JSON APIs (Apple iTunes Search API, Wikipedia REST API, and optional TMDb API v3) "
-            "with persistent SQLite caching and strict per-host rate limits."
+            "Downloads movie covers and summaries in the background and saves them locally for fast loading."
         )
         enrich_note.setWordWrap(True)
         enrich_note.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;")
@@ -1140,7 +1133,7 @@ class FilmCounselWindow(QMainWindow):
         tmdb_lbl.setStyleSheet("background: transparent;")
         self.tmdb_input = QLineEdit(self.settings.tmdb_api_key)
         self.tmdb_input.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        self.tmdb_input.setPlaceholderText("Optional free v3 key from themoviedb.org/settings/api")
+        self.tmdb_input.setPlaceholderText("Optional free key from themoviedb.org/settings/api")
         save_cfg_btn = QPushButton("Save Settings")
         save_cfg_btn.setIcon(svg_icon("save", PALETTE["text"], 14))
         save_cfg_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -1151,14 +1144,14 @@ class FilmCounselWindow(QMainWindow):
         ap_layout.addLayout(tmdb_row)
         layout.addWidget(api_box)
 
-        # Maintenance Card
+        # Storage Card
         maint_box = QFrame()
         maint_box.setObjectName("PanelBox")
         m_layout = QHBoxLayout(maint_box)
         m_layout.setContentsMargins(16, 14, 16, 14)
         m_layout.setSpacing(10)
 
-        self.cache_lbl = QLabel("HTTP Cache: —")
+        self.cache_lbl = QLabel("Cached data: —")
         self.cache_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
         m_layout.addWidget(self.cache_lbl, 1)
 
@@ -1168,7 +1161,7 @@ class FilmCounselWindow(QMainWindow):
         clear_cache_btn.clicked.connect(self._clear_http_cache)
         m_layout.addWidget(clear_cache_btn)
 
-        reset_dismiss_btn = QPushButton("Restore Hidden Picks")
+        reset_dismiss_btn = QPushButton("Restore Hidden Films")
         reset_dismiss_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text"], 14))
         reset_dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         reset_dismiss_btn.clicked.connect(self._reset_dismissed)
@@ -1182,14 +1175,14 @@ class FilmCounselWindow(QMainWindow):
         stats = self.db.catalog_stats()
         count_c, bytes_c = self.http.cache_stats()
         mb = bytes_c / (1024 * 1024)
-        self.rail_count_lbl.setText(f"{stats['total_films']:,} films indexed")
+        self.rail_count_lbl.setText(f"{stats['total_films']:,} movies")
         self.data_stats_lbl.setText(
-            f"Indexed Feature Films: {stats['total_films']:,}\n"
-            f"Enriched with Synopsis / Poster: {stats['enriched_films']:,}\n"
-            f"Watchlist Entries: {stats['watchlist_count']} ({stats['watched_count']} watched)\n"
-            f"Last Official IMDb Sync: {stats['last_imdb_sync']}"
+            f"Movies in Catalog: {stats['total_films']:,}\n"
+            f"Movies with Posters & Details: {stats['enriched_films']:,}\n"
+            f"Watchlist: {stats['watchlist_count']} ({stats['watched_count']} watched)\n"
+            f"Catalog Updated: {stats['last_imdb_sync']}"
         )
-        self.cache_lbl.setText(f"SQLite HTTP Cache: {count_c} cached responses ({mb:.2f} MB)")
+        self.cache_lbl.setText(f"Cached Posters & Data: {count_c} items ({mb:.2f} MB)")
 
     def _start_imdb_sync(self) -> None:
         if self._sync_running:
@@ -1308,7 +1301,7 @@ class FilmCounselWindow(QMainWindow):
             self._active_cards.setdefault(film.imdb_id, []).append(card)
 
             if film.imdb_id in self._poster_cache:
-                card.set_poster_image(self._poster_cache[film.imdb_id])
+                card.set_poster_image(self._poster_cache[film.imdb_id], animate=False)
             elif film.poster_url:
                 self._queue_poster_fetch(film.imdb_id, film.poster_url)
             elif (
@@ -1335,7 +1328,7 @@ class FilmCounselWindow(QMainWindow):
         self.inspector.show_film(fresh, entry)
 
         if fresh.imdb_id in self._poster_cache:
-            self.inspector.set_poster_image(fresh.imdb_id, self._poster_cache[fresh.imdb_id])
+            self.inspector.set_poster_image(fresh.imdb_id, self._poster_cache[fresh.imdb_id], animate=False)
         elif fresh.poster_url:
             self._queue_poster_fetch(fresh.imdb_id, fresh.poster_url)
 
@@ -1421,17 +1414,17 @@ class FilmCounselWindow(QMainWindow):
 
         self._sync_card_watchlist_badges(film.imdb_id, in_wl, status)
         if self.inspector.current_film_id() == film.imdb_id:
-            self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id))
+            self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id), animate=False)
             if film.imdb_id in self._poster_cache:
-                self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id])
+                self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
         self.refresh_data_stats()
 
     def _on_watchlist_save(self, film: Film, status: str, rating: int | None, notes: str) -> None:
         self.db.add_to_watchlist(film, status=status, user_rating=rating, notes=notes)
         self._sync_card_watchlist_badges(film.imdb_id, True, status)
-        self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id))
+        self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id), animate=False)
         if film.imdb_id in self._poster_cache:
-            self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id])
+            self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
         self.refresh_data_stats()
         if self.stack.currentIndex() == 2:
             self.refresh_watchlist()
@@ -1441,9 +1434,9 @@ class FilmCounselWindow(QMainWindow):
         self._sync_card_watchlist_badges(imdb_id, False, "")
         film = self.db.get_film(imdb_id)
         if film and self.inspector.current_film_id() == imdb_id:
-            self.inspector.show_film(film, None)
+            self.inspector.show_film(film, None, animate=False)
             if imdb_id in self._poster_cache:
-                self.inspector.set_poster_image(imdb_id, self._poster_cache[imdb_id])
+                self.inspector.set_poster_image(imdb_id, self._poster_cache[imdb_id], animate=False)
         self.refresh_data_stats()
         if self.stack.currentIndex() == 2:
             self.refresh_watchlist()

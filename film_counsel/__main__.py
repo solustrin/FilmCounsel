@@ -11,7 +11,7 @@ from film_counsel.config import AppSettings, get_app_data_dir
 
 
 def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QTimer
     from PySide6.QtWidgets import QApplication
 
     from film_counsel.database import FilmDatabase
@@ -44,7 +44,7 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     # Run staged startup inside the live Qt event loop so the 60 FPS assembling logo plays smoothly
     splash = FilmCounselSplash()
     splash.show_animated()
-    splash.set_progress(0.12, "Loading preferences & local catalog...")
+    splash.set_progress(0.15, "Loading your movie catalog...")
 
     boot_state: dict[str, object] = {}
 
@@ -54,7 +54,7 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
         ensure_seeded(db)
         boot_state["settings"] = settings
         boot_state["db"] = db
-        splash.set_progress(0.45, "Initializing ban-safe HTTP cache & rate limiter...")
+        splash.set_progress(0.50, "Preparing posters and library...")
         QTimer.singleShot(120, step_build_window)
 
     def step_build_window() -> None:
@@ -64,7 +64,7 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
             root / "http_cache.db",
             default_ttl_seconds=settings.cache_ttl_hours * 3600,
         )
-        splash.set_progress(0.76, "Assembling Counsel recommendation engine...")
+        splash.set_progress(0.82, "Starting Film Counsel...")
         window = FilmCounselWindow(db=db, http=http, settings=settings, data_dir=root)
         boot_state["window"] = window
         splash.set_progress(1.0, "Ready.")
@@ -72,8 +72,16 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     def on_splash_done() -> None:
         window = boot_state.get("window")
         if isinstance(window, FilmCounselWindow):
+            window.setWindowOpacity(0.0)
             window.show()
-        splash.close()
+            fade_in = QPropertyAnimation(window, b"windowOpacity", window)
+            fade_in.setDuration(260)
+            fade_in.setStartValue(0.0)
+            fade_in.setEndValue(1.0)
+            fade_in.setEasingCurve(QEasingCurve.Type.OutCubic)
+            window._boot_fade_anim = fade_in  # type: ignore[attr-defined]
+            fade_in.start()
+        splash.fade_out_and_close()
 
     splash.animation_finished.connect(on_splash_done)
     QTimer.singleShot(90, step_load_db)
@@ -84,7 +92,7 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="film-counsel",
-        description="Film Counsel — Ban-safe, local-first Python film recommendation system.",
+        description="Film Counsel — Python movie discovery and recommendation app.",
     )
     parser.add_argument("--cli", action="store_true", help="Launch interactive terminal mode.")
     parser.add_argument("--no-splash", action="store_true", help="Skip the startup splash screen.")
