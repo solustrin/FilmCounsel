@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from film_counsel.language import infer_language
 from film_counsel.models import Film, FilterQuery, HistoryEntry, WatchlistEntry
 
 
@@ -53,6 +54,8 @@ class FilmDatabase:
                     votes INTEGER NOT NULL DEFAULT 0,
                     runtime_min INTEGER,
                     genres_csv TEXT NOT NULL DEFAULT '',
+                    original_title TEXT NOT NULL DEFAULT '',
+                    language TEXT NOT NULL DEFAULT 'English',
                     overview TEXT NOT NULL DEFAULT '',
                     director TEXT NOT NULL DEFAULT '',
                     poster_url TEXT NOT NULL DEFAULT '',
@@ -109,6 +112,13 @@ class FilmDatabase:
                 );
                 """
             )
+            # Safe schema migration for existing catalog.db files
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(films)").fetchall()}
+            if "original_title" not in cols:
+                conn.execute("ALTER TABLE films ADD COLUMN original_title TEXT NOT NULL DEFAULT ''")
+            if "language" not in cols:
+                conn.execute("ALTER TABLE films ADD COLUMN language TEXT NOT NULL DEFAULT 'English'")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_films_language ON films(language)")
 
     # ------------------------------------------------------------------
     # Metadata & Catalog Stats
@@ -190,6 +200,7 @@ class FilmDatabase:
                 if film.counsel_score > 0
                 else self.compute_counsel_score(film.rating, film.votes)
             )
+            lang = film.language or infer_language(film.title, film.original_title, film.overview)
             film_rows.append(
                 (
                     film.imdb_id,
@@ -199,6 +210,8 @@ class FilmDatabase:
                     film.votes,
                     film.runtime_min,
                     genres_csv,
+                    film.original_title,
+                    lang,
                     film.overview,
                     film.director,
                     film.poster_url,
@@ -217,9 +230,9 @@ class FilmDatabase:
             """
             INSERT INTO films (
                 imdb_id, title, year, rating, votes, runtime_min, genres_csv,
-                overview, director, poster_url, content_rating, source,
-                counsel_score, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                original_title, language, overview, director, poster_url, content_rating,
+                source, counsel_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(imdb_id) DO UPDATE SET
                 title = excluded.title,
                 year = COALESCE(excluded.year, films.year),
@@ -227,6 +240,8 @@ class FilmDatabase:
                 votes = CASE WHEN excluded.votes > 0 THEN excluded.votes ELSE films.votes END,
                 runtime_min = COALESCE(excluded.runtime_min, films.runtime_min),
                 genres_csv = CASE WHEN excluded.genres_csv != '' THEN excluded.genres_csv ELSE films.genres_csv END,
+                original_title = CASE WHEN excluded.original_title != '' THEN excluded.original_title ELSE films.original_title END,
+                language = CASE WHEN excluded.language != '' THEN excluded.language ELSE films.language END,
                 overview = CASE WHEN excluded.overview != '' THEN excluded.overview ELSE films.overview END,
                 director = CASE WHEN excluded.director != '' THEN excluded.director ELSE films.director END,
                 poster_url = CASE WHEN excluded.poster_url != '' THEN excluded.poster_url ELSE films.poster_url END,
@@ -239,9 +254,9 @@ class FilmDatabase:
             else """
             INSERT OR REPLACE INTO films (
                 imdb_id, title, year, rating, votes, runtime_min, genres_csv,
-                overview, director, poster_url, content_rating, source,
-                counsel_score, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                original_title, language, overview, director, poster_url, content_rating,
+                source, counsel_score, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
         )
 
@@ -263,6 +278,7 @@ class FilmDatabase:
         director: str | None = None,
         poster_url: str | None = None,
         content_rating: str | None = None,
+        language: str | None = None,
     ) -> None:
         with self._lock, self._connect() as conn:
             conn.execute(
@@ -273,6 +289,7 @@ class FilmDatabase:
                     director = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE director END,
                     poster_url = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE poster_url END,
                     content_rating = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE content_rating END,
+                    language = CASE WHEN ? IS NOT NULL AND ? != '' THEN ? ELSE language END,
                     updated_at = ?
                 WHERE imdb_id = ?
                 """,
@@ -281,6 +298,7 @@ class FilmDatabase:
                     director, director, director,
                     poster_url, poster_url, poster_url,
                     content_rating, content_rating, content_rating,
+                    language, language, language,
                     _utc_now(),
                     imdb_id,
                 ),
@@ -328,6 +346,9 @@ class FilmDatabase:
                 )
                 params.extend(selected_genres)
 
+        if q.language and q.language.strip():
+            clauses.append("f.language = ?")
+            params.append(q.language.strip())
         if q.year_min is not None:
             clauses.append("f.year >= ?")
             params.append(q.year_min)
@@ -548,6 +569,7 @@ class FilmDatabase:
     def _row_to_film(row: sqlite3.Row) -> Film:
         genres_csv = row["genres_csv"] or ""
         genres = tuple(g.strip() for g in genres_csv.split(",") if g.strip())
+        keys = row.keys()
         return Film(
             imdb_id=str(row["imdb_id"]),
             title=str(row["title"]),
@@ -556,6 +578,8 @@ class FilmDatabase:
             votes=int(row["votes"] or 0),
             runtime_min=int(row["runtime_min"]) if row["runtime_min"] is not None else None,
             genres=genres,
+            original_title=str(row["original_title"] or "") if "original_title" in keys else "",
+            language=str(row["language"] or "English") if "language" in keys else "English",
             overview=str(row["overview"] or ""),
             director=str(row["director"] or ""),
             poster_url=str(row["poster_url"] or ""),

@@ -16,6 +16,8 @@ class Film:
     votes: int = 0
     runtime_min: int | None = None
     genres: tuple[str, ...] = ()
+    original_title: str = ""
+    language: str = "English"
     overview: str = ""
     director: str = ""
     poster_url: str = ""
@@ -89,6 +91,7 @@ class FilterQuery:
     search: str = ""
     genres: tuple[str, ...] = ()
     genre_match_all: bool = True
+    language: str = ""
     year_min: int | None = None
     year_max: int | None = None
     min_rating: float | None = None
@@ -109,6 +112,7 @@ class TasteProfile:
     era_preference: str = "any"         # "any" | "modern" | "nineties_2010s" | "classics"
     runtime_preference: str = "any"     # "any" | "short" | "standard" | "epic"
     discovery_style: str = "balanced"   # "acclaimed" | "balanced" | "hidden_gems"
+    preferred_language: str = ""        # "" (any) | "English" | "Japanese" | ...
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -117,6 +121,7 @@ class TasteProfile:
             "era_preference": self.era_preference,
             "runtime_preference": self.runtime_preference,
             "discovery_style": self.discovery_style,
+            "preferred_language": self.preferred_language,
         }
 
     @classmethod
@@ -135,6 +140,7 @@ class TasteProfile:
             era_preference=str(data.get("era_preference") or "any"),
             runtime_preference=str(data.get("runtime_preference") or "any"),
             discovery_style=str(data.get("discovery_style") or "balanced"),
+            preferred_language=str(data.get("preferred_language") or ""),
         )
 
 

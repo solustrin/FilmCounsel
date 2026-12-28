@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from film_counsel.config import ALL_GENRES
+from film_counsel.language import SUPPORTED_LANGUAGES
 from film_counsel.models import Film, TasteProfile, WatchlistEntry
 from film_counsel.ui.animations import fade_in_widget
 from film_counsel.ui.fonts import DISPLAY_FONT, UI_FONT
@@ -118,12 +119,12 @@ class CinemaTile(QFrame):
         self.film = film
         self.setObjectName("CinemaTile")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setFixedWidth(self.POSTER_W + 4)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        tile_h = (self.POSTER_H + 74) if (show_reason and film.match_reason) else (self.POSTER_H + 54)
+        self.setFixedSize(self.POSTER_W + 4, tile_h)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(2, 2, 2, 4)
+        layout.setSpacing(10)
 
         # Poster container with subtle rim highlight on hover + overlaid rating & bookmark pills
         self.poster_frame = QFrame()
@@ -177,45 +178,57 @@ class CinemaTile(QFrame):
 
         layout.addWidget(self.poster_frame)
 
-        # Clean borderless typography directly under poster
-        text_col = QVBoxLayout()
+        # Clean, fixed-height non-overlapping caption block strictly below poster_frame
+        caption = QWidget()
+        caption.setStyleSheet("background: transparent;")
+        text_col = QVBoxLayout(caption)
         text_col.setContentsMargins(2, 0, 2, 0)
         text_col.setSpacing(2)
 
         title_font = QFont(UI_FONT)
         title_font.setPixelSize(13)
-        title_font.setWeight(QFont.Weight.DemiBold)
+        title_font.setWeight(QFont.Weight.Bold)
         elided_title = QFontMetrics(title_font).elidedText(
             film.title, Qt.TextElideMode.ElideRight, self.POSTER_W - 6
         )
         title_lbl = QLabel(elided_title)
         title_lbl.setFont(title_font)
+        title_lbl.setFixedHeight(19)
         if elided_title != film.title:
             title_lbl.setToolTip(film.title)
-        title_lbl.setStyleSheet(
-            f"color: {PALETTE['text']}; background: transparent;"
-        )
+        title_lbl.setStyleSheet(f"color: {PALETTE['text']}; background: transparent;")
         text_col.addWidget(title_lbl)
 
         sub_parts = [str(film.year) if film.year else "N/A", film.formatted_runtime]
-        sub_lbl = QLabel("  ·  ".join(sub_parts))
-        sub_lbl.setMinimumWidth(0)
-        sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        sub_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
+        if film.language and film.language != "English":
+            sub_parts.append(film.language)
+        sub_font = QFont(UI_FONT)
+        sub_font.setPixelSize(12)
+        sub_text = QFontMetrics(sub_font).elidedText(
+            "  ·  ".join(sub_parts), Qt.TextElideMode.ElideRight, self.POSTER_W - 6
         )
+        sub_lbl = QLabel(sub_text)
+        sub_lbl.setFont(sub_font)
+        sub_lbl.setFixedHeight(17)
+        sub_lbl.setStyleSheet(f"color: {PALETTE['text_muted']}; background: transparent;")
         text_col.addWidget(sub_lbl)
 
         if show_reason and film.match_reason:
-            reason_lbl = QLabel(film.match_reason)
-            reason_lbl.setWordWrap(True)
-            reason_lbl.setStyleSheet(
-                f"font-size: 11.5px; color: {PALETTE['gold']}; font-style: italic; "
-                "padding-top: 2px; background: transparent;"
+            reason_font = QFont(UI_FONT)
+            reason_font.setPixelSize(11)
+            reason_font.setItalic(True)
+            elided_reason = QFontMetrics(reason_font).elidedText(
+                film.match_reason, Qt.TextElideMode.ElideRight, self.POSTER_W - 6
             )
+            reason_lbl = QLabel(elided_reason)
+            reason_lbl.setFont(reason_font)
+            reason_lbl.setFixedHeight(17)
+            if elided_reason != film.match_reason:
+                reason_lbl.setToolTip(film.match_reason)
+            reason_lbl.setStyleSheet(f"color: {PALETTE['gold']}; background: transparent;")
             text_col.addWidget(reason_lbl)
 
-        layout.addLayout(text_col)
+        layout.addWidget(caption)
 
     def set_watchlist_state(self, in_watchlist: bool, status: str = "") -> None:
         if status == "watched":
@@ -725,6 +738,8 @@ class MovieDetailSheet(QWidget):
         self.title_lbl.setText(film.title)
 
         meta = [str(film.year) if film.year else "N/A", film.formatted_runtime]
+        if film.language:
+            meta.append(film.language)
         if film.content_rating:
             meta.append(film.content_rating)
         self.meta_lbl.setText("  ·  ".join(meta))
@@ -885,6 +900,7 @@ class TasteCalibrationWidget(QWidget):
         self._era_group = QButtonGroup(self)
         self._runtime_group = QButtonGroup(self)
         self._style_group = QButtonGroup(self)
+        self._lang_group = QButtonGroup(self)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1028,6 +1044,20 @@ class TasteCalibrationWidget(QWidget):
                 ),
             )
         )
+        layout.addWidget(
+            self._make_choice_card(
+                "5. PREFERRED MOVIE LANGUAGE",
+                self._lang_group,
+                (
+                    ("", "Any Language"),
+                    ("English", "English"),
+                    ("Japanese", "Japanese"),
+                    ("Korean", "Korean"),
+                    ("Hindi", "Hindi"),
+                    ("French", "French"),
+                ),
+            )
+        )
 
         # Footer CTA
         footer = QHBoxLayout()
@@ -1092,6 +1122,7 @@ class TasteCalibrationWidget(QWidget):
         self._select_group_key(self._era_group, profile.era_preference)
         self._select_group_key(self._runtime_group, profile.runtime_preference)
         self._select_group_key(self._style_group, profile.discovery_style)
+        self._select_group_key(self._lang_group, profile.preferred_language)
         self._update_submit_state()
 
     @staticmethod
@@ -1127,5 +1158,6 @@ class TasteCalibrationWidget(QWidget):
             era_preference=self._selected_group_key(self._era_group, "any"),
             runtime_preference=self._selected_group_key(self._runtime_group, "any"),
             discovery_style=self._selected_group_key(self._style_group, "balanced"),
+            preferred_language=self._selected_group_key(self._lang_group, ""),
         )
         self.profile_saved.emit(profile)

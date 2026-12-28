@@ -13,12 +13,13 @@ from dataclasses import dataclass
 from typing import Callable
 
 from film_counsel.database import FilmDatabase
+from film_counsel.language import infer_language
 from film_counsel.models import Film
 from film_counsel.net import SafeHttpClient
 
 IMDB_RATINGS_URL = "https://datasets.imdbws.com/title.ratings.tsv.gz"
 IMDB_BASICS_URL = "https://datasets.imdbws.com/title.basics.tsv.gz"
-CATALOG_SYNC_SCHEMA_VERSION = "2"
+CATALOG_SYNC_SCHEMA_VERSION = "3"
 
 # Genres in IMDb's taxonomy that primarily live under TV/special titleTypes
 BROADCAST_GENRES: frozenset[str] = frozenset({"Talk-Show", "Game-Show", "Reality-TV", "News"})
@@ -120,6 +121,9 @@ def parse_basics_stream(
             primary_title = parts[2].strip()
             if not primary_title or primary_title == "\\N":
                 continue
+            original_title = parts[3].strip()
+            if original_title == "\\N":
+                original_title = ""
 
             year = _safe_int(parts[5])
             runtime = _safe_int(parts[7])
@@ -133,6 +137,8 @@ def parse_basics_stream(
                     votes=votes_val,
                     runtime_min=runtime,
                     genres=genres,
+                    original_title=original_title,
+                    language=infer_language(primary_title, original_title),
                     source="imdb_dataset",
                     counsel_score=FilmDatabase.compute_counsel_score(rating_val, votes_val),
                 )

@@ -51,6 +51,7 @@ class CounselEngine:
         *,
         preset_key: str = "for_you",
         genres: tuple[str, ...] = (),
+        language: str = "",
         count: int = 9,
         include_watchlist: bool = False,
         shuffle_variety: bool = False,
@@ -70,9 +71,13 @@ class CounselEngine:
             if entry.status == "watched" or not include_watchlist:
                 excluded_ids.add(entry.film.imdb_id)
 
+        effective_language = language or (
+            taste_profile.preferred_language if taste_profile else ""
+        )
         query = FilterQuery(
             genres=genres or preset.genres,
             genre_match_all=False if len(genres) > 2 else True,
+            language=effective_language,
             year_min=preset.year_min,
             year_max=preset.year_max,
             min_rating=preset.min_rating,
@@ -94,6 +99,7 @@ class CounselEngine:
             fallback_query = FilterQuery(
                 genres=genres,
                 genre_match_all=False,
+                language=effective_language,
                 year_min=preset.year_min,
                 year_max=preset.year_max,
                 max_runtime=preset.max_runtime,

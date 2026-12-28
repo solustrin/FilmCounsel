@@ -10,6 +10,7 @@ import re
 from urllib.parse import quote
 
 from film_counsel.database import FilmDatabase
+from film_counsel.language import infer_language
 from film_counsel.models import Film
 from film_counsel.net import SafeHttpClient
 from film_counsel.providers.tmdb_provider import TmdbProvider
@@ -108,11 +109,18 @@ class FilmEnricher:
             except Exception:
                 pass
 
+        refined_lang = film.language
+        if overview:
+            detected = infer_language(film.title, film.original_title, overview)
+            if detected and detected != "English":
+                refined_lang = detected
+
         if (
             overview != film.overview
             or director != film.director
             or poster_url != film.poster_url
             or content_rating != film.content_rating
+            or refined_lang != film.language
         ):
             self.db.update_enrichment(
                 film.imdb_id,
@@ -120,11 +128,13 @@ class FilmEnricher:
                 director=director,
                 poster_url=poster_url,
                 content_rating=content_rating,
+                language=refined_lang,
             )
             film.overview = overview
             film.director = director
             film.poster_url = poster_url
             film.content_rating = content_rating
+            film.language = refined_lang
         return film
 
     def fetch_poster_bytes(self, poster_url: str) -> bytes | None:

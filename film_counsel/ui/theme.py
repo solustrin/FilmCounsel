@@ -185,10 +185,12 @@ QPushButton#NavTab {{
     background: transparent;
     color: {PALETTE['text_secondary']};
     border: none;
+    min-height: 34px;
+    max-height: 34px;
     border-radius: 17px;
-    padding: 8px 16px;
+    padding: 0px 16px;
     font-size: 13.5px;
-    font-weight: 500;
+    font-weight: 600;
 }}
 
 QPushButton#NavTab:hover {{
@@ -224,15 +226,16 @@ QLabel#SectionHeading {{
     background: transparent;
 }}
 
-/* Buttons */
+/* Buttons — guaranteed smooth rounded radii (<= height / 2) */
 QPushButton {{
     background-color: {PALETTE['surface']};
     color: {PALETTE['text']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 9px;
-    padding: 7px 14px;
+    min-height: 34px;
+    border-radius: 11px;
+    padding: 0px 14px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
 }}
 
 QPushButton:hover {{
@@ -253,6 +256,9 @@ QPushButton#PrimaryButton {{
     background-color: {PALETTE['gold']};
     color: #121418;
     border: 1px solid {PALETTE['gold']};
+    min-height: 34px;
+    border-radius: 11px;
+    padding: 0px 15px;
     font-weight: 700;
 }}
 
@@ -268,15 +274,17 @@ QPushButton#PrimaryButton:disabled {{
 }}
 
 QPushButton#SoftButton {{
-    background-color: transparent;
+    background-color: {PALETTE['surface']};
     color: {PALETTE['text_secondary']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 9px;
-    padding: 7px 13px;
+    min-height: 34px;
+    border-radius: 11px;
+    padding: 0px 14px;
+    font-weight: 600;
 }}
 
 QPushButton#SoftButton:hover {{
-    background-color: {PALETTE['surface']};
+    background-color: {PALETTE['surface_alt']};
     color: {PALETTE['text']};
     border-color: {PALETTE['border_strong']};
 }}
@@ -288,26 +296,31 @@ QPushButton#SoftButton:checked {{
 }}
 
 QPushButton#IconButton {{
-    background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 6px;
+    background-color: {PALETTE['surface']};
+    border: 1px solid {PALETTE['border']};
+    min-height: 34px;
+    max-height: 34px;
+    border-radius: 11px;
+    padding: 0px;
 }}
 
 QPushButton#IconButton:hover {{
     background-color: {PALETTE['surface_alt']};
-    border-color: {PALETTE['border']};
+    border-color: {PALETTE['border_strong']};
 }}
 
 QPushButton#IconButton:checked {{
     background-color: {PALETTE['gold_soft']};
-    border-color: rgba(216, 170, 98, 0.45);
+    border-color: rgba(216, 170, 98, 0.55);
 }}
 
 QPushButton#DangerButton {{
     background-color: transparent;
     color: {PALETTE['crimson']};
     border: 1px solid #4A2724;
+    min-height: 34px;
+    border-radius: 11px;
+    padding: 0px 14px;
 }}
 
 QPushButton#DangerButton:hover {{
@@ -315,19 +328,21 @@ QPushButton#DangerButton:hover {{
     border-color: {PALETTE['crimson']};
 }}
 
-/* Calm Pill Tabs & Genre Chips */
+/* True Rounded Pills (30px height + 15px radius -> genuine semicircular ends) */
 QPushButton#GenrePill {{
-    background-color: transparent;
+    background-color: {PALETTE['surface']};
     color: {PALETTE['text_secondary']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 16px;
-    padding: 5px 13px;
+    min-height: 30px;
+    max-height: 30px;
+    border-radius: 15px;
+    padding: 0px 14px;
     font-size: 12.5px;
-    font-weight: 500;
+    font-weight: 600;
 }}
 
 QPushButton#GenrePill:hover {{
-    background-color: {PALETTE['surface']};
+    background-color: {PALETTE['surface_alt']};
     color: {PALETTE['text']};
     border-color: {PALETTE['border_strong']};
 }}
@@ -336,7 +351,7 @@ QPushButton#GenrePill:checked {{
     background-color: {PALETTE['gold_soft']};
     color: {PALETTE['gold']};
     border: 1px solid {PALETTE['gold']};
-    font-weight: 600;
+    font-weight: 700;
 }}
 
 QPushButton#ChoiceTile {{
@@ -344,10 +359,11 @@ QPushButton#ChoiceTile {{
     background-color: {PALETTE['surface']};
     color: {PALETTE['text_secondary']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 10px;
-    padding: 11px 15px;
+    min-height: 36px;
+    border-radius: 11px;
+    padding: 4px 14px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
 }}
 
 QPushButton#ChoiceTile:hover {{
@@ -360,7 +376,7 @@ QPushButton#ChoiceTile:checked {{
     background-color: {PALETTE['gold_soft']};
     color: {PALETTE['gold']};
     border: 1px solid {PALETTE['gold']};
-    font-weight: 600;
+    font-weight: 700;
 }}
 
 /* Search & Text Inputs */
@@ -368,8 +384,8 @@ QLineEdit, QPlainTextEdit {{
     background-color: {PALETTE['surface']};
     color: {PALETTE['text']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 10px;
-    padding: 8px 13px;
+    border-radius: 11px;
+    padding: 7px 13px;
     font-size: 13px;
     selection-background-color: {PALETTE['gold']};
     selection-color: #121418;
@@ -378,8 +394,10 @@ QLineEdit, QPlainTextEdit {{
 QLineEdit#TopSearch {{
     background-color: {PALETTE['bg']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 18px;
-    padding: 7px 14px;
+    min-height: 34px;
+    max-height: 34px;
+    border-radius: 17px;
+    padding: 0px 14px;
     font-size: 13px;
 }}
 
@@ -396,15 +414,17 @@ QLineEdit:focus, QPlainTextEdit:focus {{
     border: 1px solid {PALETTE['gold']};
 }}
 
-/* Seamless Dropdowns with Crisp SVG Chevron */
+/* Seamless Rounded Dropdowns */
 QComboBox {{
     background-color: {PALETTE['surface']};
     color: {PALETTE['text']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 9px;
-    padding: 7px 30px 7px 12px;
-    min-height: 20px;
+    min-height: 34px;
+    max-height: 34px;
+    border-radius: 11px;
+    padding: 0px 30px 0px 13px;
     font-size: 13px;
+    font-weight: 600;
 }}
 
 QComboBox:hover {{

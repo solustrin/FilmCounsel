@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -41,6 +42,7 @@ from film_counsel.exporters import (
     export_watchlist_markdown,
     import_legacy_watchlist_txt,
 )
+from film_counsel.language import SUPPORTED_LANGUAGES
 from film_counsel.models import COUNSEL_PRESETS, Film, FilterQuery, TasteProfile
 from film_counsel.net import SafeHttpClient
 from film_counsel.providers.enrichment import FilmEnricher
@@ -121,7 +123,7 @@ class FilmCounselWindow(QMainWindow):
 
         self.setWindowTitle(f"{__app_name__}")
         self.resize(1380, 860)
-        self.setMinimumSize(1020, 680)
+        self.setMinimumSize(880, 620)
 
         icon_path = get_assets_dir() / "logo.ico"
         if not icon_path.exists():
@@ -200,6 +202,8 @@ class FilmCounselWindow(QMainWindow):
         if new_cols != self._grid_columns:
             self._grid_columns = new_cols
             self._resize_timer.start()
+        if hasattr(self, "_quick_genre_btns"):
+            self._reflow_quick_genres()
 
     def _on_responsive_relayout(self) -> None:
         idx = self.stack.currentIndex()
@@ -299,11 +303,13 @@ class FilmCounselWindow(QMainWindow):
         )
         row.addWidget(self.top_sync_pill)
 
-        # Right-aligned pill Search bar
+        # Right-aligned pill Search bar (dynamically sizeable when window shrinks)
         self.search_input = QLineEdit()
         self.search_input.setObjectName("TopSearch")
-        self.search_input.setFixedWidth(290)
-        self.search_input.setPlaceholderText("Search movies...  (Ctrl+F)")
+        self.search_input.setMinimumWidth(170)
+        self.search_input.setMaximumWidth(280)
+        self.search_input.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.search_input.setPlaceholderText("Search movies... (Ctrl+F)")
         self.search_input.setClearButtonEnabled(True)
         search_action = QAction(svg_icon("search", PALETTE["text_muted"], 14), "", self.search_input)
         self.search_input.addAction(search_action, QLineEdit.ActionPosition.LeadingPosition)
@@ -345,15 +351,16 @@ class FilmCounselWindow(QMainWindow):
         layout.setContentsMargins(32, 20, 32, 0)
         layout.setSpacing(14)
 
-        # Single Serene Filter Strip (Quick Genres on left | Sort, Filters, Surprise, View on right)
+        # Dynamically sizeable toolbar: shows only whole rounded pills that fit cleanly + right actions
         strip = QHBoxLayout()
-        strip.setSpacing(7)
+        strip.setSpacing(8)
 
         self._quick_genre_btns: dict[str, QPushButton] = {}
         all_btn = QPushButton("All")
         all_btn.setObjectName("GenrePill")
         all_btn.setCheckable(True)
         all_btn.setChecked(True)
+        all_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         all_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         all_btn.clicked.connect(self._clear_genres_quick)
         self._quick_genre_btns["__all__"] = all_btn
@@ -363,21 +370,27 @@ class FilmCounselWindow(QMainWindow):
             btn = QPushButton(genre)
             btn.setObjectName("GenrePill")
             btn.setCheckable(True)
+            btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _=False, g=genre: self._toggle_quick_genre(g))
             self._quick_genre_btns[genre] = btn
             strip.addWidget(btn)
 
+        strip.addStretch(1)
+
+        # Right-side action controls (never clip or overlap regardless of window width)
         self.genre_toggle_btn = QPushButton("All Genres")
         self.genre_toggle_btn.setObjectName("SoftButton")
         self.genre_toggle_btn.setCheckable(True)
+        self.genre_toggle_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.genre_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.genre_toggle_btn.clicked.connect(self._toggle_genres_panel)
         strip.addWidget(self.genre_toggle_btn)
 
-        strip.addStretch(1)
-
         self.sort_combo = QComboBox()
+        self.sort_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.sort_combo.setMinimumWidth(122)
+        self.sort_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         for label, payload in (
             ("Top Picks", ("counsel_score", "desc")),
             ("Highest Rated", ("rating", "desc")),
@@ -392,15 +405,27 @@ class FilmCounselWindow(QMainWindow):
         self.sort_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
         strip.addWidget(self.sort_combo)
 
+        self.lang_combo = QComboBox()
+        self.lang_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.lang_combo.setMinimumWidth(122)
+        self.lang_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.lang_combo.addItem("Any Language", "")
+        for lang in SUPPORTED_LANGUAGES:
+            self.lang_combo.addItem(lang, lang)
+        self.lang_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
+        strip.addWidget(self.lang_combo)
+
         self.filters_toggle_btn = QPushButton("Filters")
         self.filters_toggle_btn.setObjectName("SoftButton")
         self.filters_toggle_btn.setCheckable(True)
+        self.filters_toggle_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.filters_toggle_btn.setIcon(svg_icon("sliders", PALETTE["text_secondary"], 14))
         self.filters_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.filters_toggle_btn.clicked.connect(self._toggle_filters_panel)
         strip.addWidget(self.filters_toggle_btn)
 
         self.surprise_btn = SurpriseButton("Surprise")
+        self.surprise_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.surprise_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.surprise_btn.clicked.connect(self._on_surprise_me)
         self.surprise_btn.roll_finished.connect(self._apply_surprise_genre)
@@ -408,7 +433,7 @@ class FilmCounselWindow(QMainWindow):
 
         self.view_toggle_btn = QPushButton()
         self.view_toggle_btn.setObjectName("IconButton")
-        self.view_toggle_btn.setFixedSize(34, 34)
+        self.view_toggle_btn.setFixedSize(36, 34)
         self.view_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.view_toggle_btn.clicked.connect(self._toggle_view_mode)
         self._refresh_view_toggle_icon()
@@ -509,6 +534,27 @@ class FilmCounselWindow(QMainWindow):
         layout.addWidget(scroll, 1)
 
         return page
+
+    def _reflow_quick_genres(self) -> None:
+        """Show only whole genre pills that fit cleanly alongside right-side toolbar controls."""
+        right_budget = (
+            self.genre_toggle_btn.sizeHint().width()
+            + self.sort_combo.sizeHint().width()
+            + self.lang_combo.sizeHint().width()
+            + self.filters_toggle_btn.sizeHint().width()
+            + self.surprise_btn.sizeHint().width()
+            + self.view_toggle_btn.width()
+            + 128  # margins + spacing cushion
+        )
+        available = max(0, self.width() - right_budget)
+        used = self._quick_genre_btns["__all__"].sizeHint().width() + 8
+        for genre in _QUICK_GENRES:
+            btn = self._quick_genre_btns[genre]
+            w = btn.sizeHint().width() + 8
+            fits = (used + w) <= available
+            btn.setVisible(fits)
+            if fits:
+                used += w
 
     def _toggle_view_mode(self) -> None:
         self._view_mode = "list" if self._view_mode == "grid" else "grid"
@@ -634,6 +680,9 @@ class FilmCounselWindow(QMainWindow):
         self.max_runtime_combo.blockSignals(True)
         self.max_runtime_combo.setCurrentIndex(0)
         self.max_runtime_combo.blockSignals(False)
+        self.lang_combo.blockSignals(True)
+        self.lang_combo.setCurrentIndex(0)
+        self.lang_combo.blockSignals(False)
         self.sort_combo.blockSignals(True)
         self.sort_combo.setCurrentIndex(0)
         self.sort_combo.blockSignals(False)
@@ -661,6 +710,7 @@ class FilmCounselWindow(QMainWindow):
     def refresh_discover(self, log_session: bool = False) -> None:
         min_r = float(self.min_rating_combo.currentData() or 0.0)
         max_rt = int(self.max_runtime_combo.currentData() or 0)
+        selected_lang = str(self.lang_combo.currentData() or "")
         sort_by, order = self.sort_combo.currentData() or ("counsel_score", "desc")
         genres = self.genre_bar.selected_genres()
         search_text = self.search_input.text().strip()
@@ -669,6 +719,7 @@ class FilmCounselWindow(QMainWindow):
             search=search_text,
             genres=genres,
             genre_match_all=self.match_all_chk.isChecked(),
+            language=selected_lang,
             min_rating=min_r if min_r > 0 else None,
             max_runtime=max_rt if max_rt > 0 else None,
             sort_by=str(sort_by),
@@ -778,7 +829,17 @@ class FilmCounselWindow(QMainWindow):
             mood_row.addWidget(btn)
         mood_row.addStretch(1)
 
+        self.counsel_lang_combo = QComboBox()
+        self.counsel_lang_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.counsel_lang_combo.addItem("Profile Language", "__profile__")
+        self.counsel_lang_combo.addItem("Any Language", "")
+        for lang in SUPPORTED_LANGUAGES:
+            self.counsel_lang_combo.addItem(lang, lang)
+        self.counsel_lang_combo.currentIndexChanged.connect(lambda _: self.refresh_counsel())
+        mood_row.addWidget(self.counsel_lang_combo)
+
         self.counsel_genre_combo = QComboBox()
+        self.counsel_genre_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.counsel_genre_combo.addItem("Any Genre", "")
         for g in ALL_GENRES:
             self.counsel_genre_combo.addItem(g, g)
@@ -857,9 +918,12 @@ class FilmCounselWindow(QMainWindow):
 
         selected_genre = str(self.counsel_genre_combo.currentData() or "")
         genres = (selected_genre,) if selected_genre else ()
+        lang_sel = str(self.counsel_lang_combo.currentData())
+        lang_override = profile.preferred_language if lang_sel == "__profile__" else lang_sel
         picks = self.engine.recommend(
             preset_key=self._current_preset_key,
             genres=genres,
+            language=lang_override,
             count=15,
             shuffle_variety=shuffle,
             taste_profile=profile,
@@ -1568,4 +1632,6 @@ class FilmCounselWindow(QMainWindow):
             item = layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
