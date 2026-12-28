@@ -205,12 +205,15 @@ def sync_official_imdb_datasets(
             ),
         )
 
+    # Remove older catalog rows that no longer meet the chosen vote floor (keeps watchlist safe)
+    db.prune_below_votes(min_votes)
+
     from datetime import datetime, timezone
 
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     db.set_meta("last_imdb_sync", f"{stamp} ({total_indexed:,} titles, >= {min_votes:,} votes)")
     db.set_meta("catalog_sync_schema", CATALOG_SYNC_SCHEMA_VERSION)
-    emit(f"Catalog updated: {total_indexed:,} titles ready.", 100, 100)
+    emit("Ready", 100, 100)
     return SyncResult(
         ratings_loaded=len(ratings),
         films_indexed=total_indexed,

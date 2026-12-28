@@ -84,3 +84,23 @@ def test_legacy_watchlist_txt_import(tmp_path: Path):
     assert imported == 2
     assert skipped == 1
     assert db.get_film("tt9999999") is not None
+
+
+def test_prune_below_votes_preserves_watchlist(tmp_path: Path):
+    from film_counsel.models import Film
+
+    db = FilmDatabase(tmp_path / "catalog.db")
+    db.upsert_films(
+        [
+            Film(imdb_id="tt1", title="Low Vote", year=2026, rating=10.0, votes=1000, genres=("Drama",)),
+            Film(imdb_id="tt2", title="Saved Low Vote", year=2025, rating=8.5, votes=900, genres=("Drama",)),
+            Film(imdb_id="tt3", title="Popular Classic", year=1994, rating=9.3, votes=2500000, genres=("Drama",)),
+        ]
+    )
+    db.add_to_watchlist("tt2", status="to_watch")
+
+    removed = db.prune_below_votes(5000)
+    assert removed == 1
+    assert db.get_film("tt1") is None
+    assert db.get_film("tt2") is not None  # preserved because it's in watchlist
+    assert db.get_film("tt3") is not None

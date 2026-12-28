@@ -746,6 +746,7 @@ class FilmCounselWindow(QMainWindow):
             genre_match_all=self.match_all_chk.isChecked(),
             language=selected_lang,
             min_rating=min_r if min_r > 0 else None,
+            min_votes=self.settings.min_votes_sync if not search_text else 0,
             max_runtime=max_rt if max_rt > 0 else None,
             sort_by=str(sort_by),
             order=str(order),
@@ -1477,6 +1478,7 @@ class FilmCounselWindow(QMainWindow):
         self.sync_votes_spin.setSingleStep(500)
         self.sync_votes_spin.setValue(self.settings.min_votes_sync)
         self.sync_votes_spin.setToolTip("Lower includes more indie & hidden gems; higher keeps mainstream hits.")
+        self.sync_votes_spin.valueChanged.connect(self._on_min_votes_changed)
         votes_row.addWidget(votes_lbl)
         votes_row.addWidget(self.sync_votes_spin)
         votes_row.addStretch(1)
@@ -1501,8 +1503,10 @@ class FilmCounselWindow(QMainWindow):
         cat_v.addWidget(self.auto_sync_chk)
 
         self.sync_progress = QProgressBar()
+        self.sync_progress.setObjectName("SyncProgress")
         self.sync_progress.setRange(0, 100)
         self.sync_progress.setValue(0)
+        self.sync_progress.setFormat("%p%")
         self.sync_progress.setVisible(False)
         cat_v.addWidget(self.sync_progress)
 
@@ -1801,6 +1805,12 @@ class FilmCounselWindow(QMainWindow):
         self.enrichment_chk.setChecked(True)
         self.toast.show_message("Settings restored to defaults")
 
+    def _on_min_votes_changed(self, value: int) -> None:
+        self.settings.min_votes_sync = value
+        self.settings.save(self.data_dir)
+        self.refresh_discover(log_session=False)
+        self.refresh_counsel()
+
     def _start_imdb_sync(self) -> None:
         if self._sync_running:
             return
@@ -1810,10 +1820,11 @@ class FilmCounselWindow(QMainWindow):
         self.settings.save(self.data_dir)
 
         self.sync_btn.setEnabled(False)
+        self.sync_progress.setFormat("%p%")
         self.sync_progress.setVisible(True)
         self.sync_progress.setValue(4)
         self.sync_status_lbl.setVisible(True)
-        self.sync_status_lbl.setText("Downloading full movie catalog...")
+        self.sync_status_lbl.setText("Updating catalog...")
         self.top_sync_pill.setText("Updating catalog...")
         self.top_sync_pill.setVisible(True)
 
@@ -1838,12 +1849,13 @@ class FilmCounselWindow(QMainWindow):
         self._sync_running = False
         self.sync_btn.setEnabled(True)
         self.sync_progress.setValue(100)
-        self.sync_status_lbl.setText(f"Catalog ready — {result.films_indexed:,} titles.")
+        self.sync_progress.setFormat("Ready")
+        self.sync_status_lbl.setVisible(False)
         self.top_sync_pill.setVisible(False)
         self.refresh_data_stats()
         self.refresh_discover(log_session=False)
         self.refresh_counsel()
-        self.toast.show_message(f"Catalog updated ({result.films_indexed:,} titles)")
+        self.toast.show_message("Ready")
 
     def _on_sync_failed(self, error_msg: str) -> None:
         self._sync_running = False

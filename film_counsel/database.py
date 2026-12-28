@@ -304,6 +304,21 @@ class FilmDatabase:
                 ),
             )
 
+    def prune_below_votes(self, min_votes: int) -> int:
+        """Remove catalog entries below min_votes while preserving anything in the user's watchlist."""
+        if min_votes <= 0:
+            return 0
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM films
+                WHERE votes < ?
+                  AND imdb_id NOT IN (SELECT imdb_id FROM watchlist)
+                """,
+                (min_votes,),
+            )
+            return cur.rowcount
+
     def get_film(self, imdb_id: str) -> Film | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM films WHERE imdb_id = ?", (imdb_id,)).fetchone()

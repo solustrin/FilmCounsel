@@ -589,6 +589,23 @@ QProgressBar::chunk {{
     border-radius: 3px;
 }}
 
+QProgressBar#SyncProgress {{
+    background-color: {PALETTE['surface_alt']};
+    color: #121418;
+    border: none;
+    border-radius: 9px;
+    min-height: 22px;
+    max-height: 22px;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+}}
+
+QProgressBar#SyncProgress::chunk {{
+    background-color: {PALETTE['gold']};
+    border-radius: 9px;
+}}
+
 QScrollArea {{
     border: none;
     background: transparent;
