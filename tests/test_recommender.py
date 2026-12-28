@@ -5,8 +5,48 @@ from __future__ import annotations
 from pathlib import Path
 
 from film_counsel.database import FilmDatabase
+from film_counsel.models import TasteProfile
 from film_counsel.recommender import CounselEngine
 from film_counsel.seed_catalog import ensure_seeded
+
+
+def test_counsel_requires_calibration_or_library(tmp_path: Path):
+    db = FilmDatabase(tmp_path / "catalog.db")
+    ensure_seeded(db)
+    engine = CounselEngine(db)
+
+    # Fresh user: neither 3 saved films nor completed Taste Profile
+    assert engine.calibration_status()["ready"] is False
+    assert engine.recommend(preset_key="for_you", require_calibration=True) == []
+
+    # Completing Taste Profile immediately unlocks tailored recommendations
+    profile = TasteProfile(
+        completed=True,
+        favorite_genres=("Sci-Fi", "Mystery"),
+        era_preference="modern",
+        runtime_preference="standard",
+        discovery_style="balanced",
+    )
+    assert engine.calibration_status(profile)["ready"] is True
+    picks = engine.recommend(
+        preset_key="for_you", count=6, taste_profile=profile, require_calibration=True
+    )
+    assert len(picks) == 6
+    assert any("Sci-Fi" in f.genres or "Mystery" in f.genres for f in picks)
+
+
+def test_counsel_unlocks_automatically_after_three_saved_films(tmp_path: Path):
+    db = FilmDatabase(tmp_path / "catalog.db")
+    ensure_seeded(db)
+    engine = CounselEngine(db)
+
+    db.add_to_watchlist("tt0111161")
+    db.add_to_watchlist("tt0068646")
+    assert engine.calibration_status()["ready"] is False
+
+    db.add_to_watchlist("tt0468569")
+    assert engine.calibration_status()["ready"] is True
+    assert len(engine.recommend(preset_key="for_you", count=5, require_calibration=True)) == 5
 
 
 def test_counsel_presets_and_exclusions(tmp_path: Path):

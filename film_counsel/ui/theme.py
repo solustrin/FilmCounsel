@@ -1,4 +1,4 @@
-"""Handcrafted editorial cinema theme, color palette, and typographic poster fallback."""
+"""Handcrafted editorial cinema theme, SVG-backed QSS controls, and typographic poster painter."""
 
 from __future__ import annotations
 
@@ -6,61 +6,62 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap
 
 from film_counsel.models import Film
+from film_counsel.ui.icons import ensure_qss_control_svgs, svg_pixmap
 
-# Editorial Cinema Palette (matte obsidian, warm ivory, antique gold, muted crimson)
+# Refined Matte Obsidian & Warm Gold Cinema Palette
 PALETTE = {
-    "bg": "#111216",
-    "rail": "#0D0E12",
-    "surface": "#181A20",
-    "surface_alt": "#1F222A",
-    "surface_hover": "#252933",
-    "border": "#2A2E38",
-    "border_strong": "#3B404E",
-    "text": "#F1EEE8",
-    "text_secondary": "#A0A5B0",
-    "text_muted": "#6C727E",
+    "bg": "#0E1015",
+    "rail": "#0A0C10",
+    "surface": "#151820",
+    "surface_alt": "#1C202B",
+    "surface_hover": "#232836",
+    "border": "#242936",
+    "border_strong": "#363D4F",
+    "text": "#F2EFE9",
+    "text_secondary": "#A3A8B5",
+    "text_muted": "#6E7484",
     "gold": "#D4A359",
-    "gold_soft": "#2D2519",
+    "gold_soft": "#282115",
     "gold_hover": "#E2B56E",
-    "crimson": "#C44536",
-    "crimson_soft": "#2D1917",
-    "sage": "#5A9B76",
-    "sage_soft": "#192B22",
+    "crimson": "#C94B3C",
+    "crimson_soft": "#2A1816",
+    "sage": "#5DA37D",
+    "sage_soft": "#172A20",
 }
 
 _GENRE_ACCENTS: dict[str, tuple[str, str]] = {
-    "Action": ("#3B211E", "#C44536"),
-    "Adventure": ("#2F271B", "#D4A359"),
-    "Animation": ("#1D2B34", "#6AA0B8"),
-    "Biography": ("#2A2520", "#C59E68"),
-    "Comedy": ("#31291B", "#DBB25F"),
-    "Crime": ("#2A1E22", "#B84C4C"),
-    "Documentary": ("#1F2B28", "#659C89"),
-    "Drama": ("#21242E", "#9AA8C6"),
-    "Family": ("#242C24", "#7AA67C"),
-    "Fantasy": ("#262033", "#9A84C2"),
-    "Film-Noir": ("#1F2024", "#A4A7B0"),
-    "History": ("#2E241C", "#C2925E"),
-    "Horror": ("#2D1819", "#BF4343"),
-    "Music": ("#2B212A", "#BA7EA8"),
-    "Musical": ("#30222A", "#C97D9D"),
-    "Mystery": ("#1D232E", "#7B93B8"),
-    "Romance": ("#312026", "#C86F83"),
-    "Sci-Fi": ("#1A2630", "#689DB5"),
-    "Sport": ("#202B22", "#74A874"),
-    "Thriller": ("#2A1F20", "#BD5348"),
-    "War": ("#29271F", "#B09D65"),
-    "Western": ("#32231A", "#C9854C"),
+    "Action": ("#361F1C", "#C94B3C"),
+    "Adventure": ("#2D2518", "#D4A359"),
+    "Animation": ("#1B2933", "#6AA0B8"),
+    "Biography": ("#29231D", "#C59E68"),
+    "Comedy": ("#2F281A", "#DBB25F"),
+    "Crime": ("#291C20", "#BE5050"),
+    "Documentary": ("#1C2926", "#659C89"),
+    "Drama": ("#1F222D", "#9AA8C6"),
+    "Family": ("#212A22", "#7AA67C"),
+    "Fantasy": ("#241E30", "#9A84C2"),
+    "Film-Noir": ("#1C1E23", "#A4A7B0"),
+    "History": ("#2B221A", "#C2925E"),
+    "Horror": ("#2B1617", "#BF4343"),
+    "Music": ("#291F28", "#BA7EA8"),
+    "Musical": ("#2E2028", "#C97D9D"),
+    "Mystery": ("#1B212D", "#7B93B8"),
+    "Romance": ("#2E1E24", "#C86F83"),
+    "Sci-Fi": ("#18242E", "#689DB5"),
+    "Sport": ("#1E2920", "#74A874"),
+    "Thriller": ("#281D1E", "#BD5348"),
+    "War": ("#27251D", "#B09D65"),
+    "Western": ("#2F2118", "#C9854C"),
 }
 
 
-def render_placeholder_poster(film: Film, width: int = 120, height: int = 180) -> QPixmap:
-    """Paint a refined editorial Criterion-style typographic poster when artwork is unavailable."""
+def render_placeholder_poster(film: Film, width: int = 176, height: int = 264) -> QPixmap:
+    """Paint a Criterion-style typographic fallback poster using crisp vector accents."""
     pix = QPixmap(width, height)
-    pix.fill(QColor("#14161B"))
+    pix.fill(QColor("#13151B"))
 
     primary_genre = film.genres[0] if film.genres else "Drama"
-    bg_hex, accent_hex = _GENRE_ACCENTS.get(primary_genre, ("#22252E", "#D4A359"))
+    bg_hex, accent_hex = _GENRE_ACCENTS.get(primary_genre, ("#1F222D", "#D4A359"))
 
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -68,86 +69,101 @@ def render_placeholder_poster(film: Film, width: int = 120, height: int = 180) -
 
     grad = QLinearGradient(0, 0, width, height)
     grad.setColorAt(0.0, QColor(bg_hex))
-    grad.setColorAt(1.0, QColor("#101216"))
+    grad.setColorAt(1.0, QColor("#0E1015"))
     p.fillRect(0, 0, width, height, QBrush(grad))
 
-    # Editorial top accent rule
-    p.fillRect(0, 0, width, max(3, height // 55), QColor(accent_hex))
+    # Top accent bar
+    p.fillRect(0, 0, width, max(3, height // 60), QColor(accent_hex))
 
-    # Subtle inset frame
-    margin = max(5, width // 16)
+    margin = max(6, width // 14)
     inner_rect = QRectF(margin, margin, width - 2 * margin, height - 2 * margin)
-    p.setPen(QPen(QColor(255, 255, 255, 24), 1))
+    p.setPen(QPen(QColor(255, 255, 255, 22), 1))
     p.drawRect(inner_rect)
 
     p.save()
     p.setClipRect(inner_rect.adjusted(2, 2, -2, -2))
 
     # Genre eyebrow
-    eyebrow_pt = 5.5 if width < 80 else max(7, width // 18)
     eyebrow_font = QFont("Segoe UI")
-    eyebrow_font.setPointSizeF(eyebrow_pt)
+    eyebrow_font.setPointSizeF(5.5 if width < 80 else max(7.5, width / 22.0))
     eyebrow_font.setWeight(QFont.Weight.DemiBold)
-    eyebrow_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8 if width < 80 else 1.1)
+    eyebrow_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.8 if width < 80 else 1.2)
     p.setFont(eyebrow_font)
     p.setPen(QColor(accent_hex))
     p.drawText(
-        QRectF(margin + 3, margin + 4, width - 2 * margin - 6, height * 0.18),
+        QRectF(margin + 4, margin + 6, width - 2 * margin - 8, height * 0.16),
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
         primary_genre.upper(),
     )
 
-    # Serif title (scales gracefully for compact card thumbnails vs large dossier posters)
+    # Serif title
     if width < 80:
-        title_pt = 6.5 if len(film.title) > 20 else 7.5
-        display_title = film.title if len(film.title) <= 28 else film.title[:26].rstrip() + "…"
+        title_pt = 6.5 if len(film.title) > 18 else 7.5
+        display_title = film.title if len(film.title) <= 26 else film.title[:24].rstrip() + "..."
     else:
-        title_pt = 12.5 if len(film.title) > 28 else 15.0
+        title_pt = 11.5 if len(film.title) > 28 else 14.5
         display_title = film.title
 
     title_font = QFont("Georgia")
     title_font.setPointSizeF(title_pt)
     title_font.setWeight(QFont.Weight.Bold)
     p.setFont(title_font)
-    p.setPen(QColor("#F1EEE8"))
+    p.setPen(QColor("#F2EFE9"))
     p.drawText(
-        QRectF(margin + 3, height * 0.24, width - 2 * margin - 6, height * 0.52),
+        QRectF(margin + 4, height * 0.24, width - 2 * margin - 8, height * 0.50),
         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
         display_title,
     )
 
-    # Bottom year & rating footer
+    # Bottom metadata footer with crisp SVG star
     foot_font = QFont("Segoe UI")
-    foot_font.setPointSizeF(5.5 if width < 80 else max(7.5, width // 17))
+    foot_font.setPointSizeF(5.5 if width < 80 else max(8.0, width / 20.0))
     p.setFont(foot_font)
-    p.setPen(QColor("#A0A5B0"))
-    footer_left = str(film.year) if film.year else ""
+    p.setPen(QColor("#A3A8B5"))
     foot_h = 14 if width < 80 else 18
-    p.drawText(
-        QRectF(margin + 3, height - margin - foot_h - 1, width - 2 * margin - 6, foot_h),
-        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom,
-        footer_left,
-    )
-    if film.rating is not None:
-        p.setPen(QColor("#D4A359"))
+    foot_y = height - margin - foot_h - 2
+    if film.year:
         p.drawText(
-            QRectF(margin + 3, height - margin - foot_h - 1, width - 2 * margin - 6, foot_h),
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
-            f"★ {film.rating:.1f}",
+            QRectF(margin + 4, foot_y, width * 0.45, foot_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            str(film.year),
+        )
+    if film.rating is not None:
+        star_sz = 8 if width < 80 else 12
+        star_pix = svg_pixmap("star-filled", PALETTE["gold"], star_sz)
+        rating_str = f"{film.rating:.1f}"
+        text_w = 24 if width < 80 else 30
+        p.drawPixmap(int(width - margin - text_w - star_sz - 3), int(foot_y + (foot_h - star_sz) / 2), star_pix)
+        p.setPen(QColor(PALETTE["gold"]))
+        p.drawText(
+            QRectF(width - margin - text_w - 2, foot_y, text_w, foot_h),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            rating_str,
         )
 
     p.restore()
-
     p.end()
     return pix
 
 
-APP_STYLESHEET = f"""
+def build_stylesheet() -> str:
+    """Build the complete Film Counsel QSS using real SVG assets for all form controls."""
+    svgs = ensure_qss_control_svgs()
+    return f"""
 QMainWindow, QWidget {{
     background-color: {PALETTE['bg']};
     color: {PALETTE['text']};
     font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
     font-size: 13px;
+}}
+
+QToolTip {{
+    background-color: #1D2230;
+    color: {PALETTE['text']};
+    border: 1px solid {PALETTE['border_strong']};
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
 }}
 
 QWidget#NavRail {{
@@ -165,21 +181,21 @@ QLabel#BrandTitle {{
     font-size: 18px;
     font-weight: 700;
     color: {PALETTE['text']};
-    letter-spacing: 0.4px;
+    letter-spacing: 0.3px;
     background: transparent;
 }}
 
 QLabel#BrandSub {{
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 9.5px;
+    font-weight: 700;
     color: {PALETTE['gold']};
-    letter-spacing: 1.6px;
+    letter-spacing: 1.8px;
     background: transparent;
 }}
 
 QLabel#PageTitle {{
     font-family: "Georgia", "Times New Roman", serif;
-    font-size: 24px;
+    font-size: 25px;
     font-weight: 700;
     color: {PALETTE['text']};
     background: transparent;
@@ -192,17 +208,17 @@ QLabel#PageSubtitle {{
 }}
 
 QLabel#SectionHeading {{
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 700;
     color: {PALETTE['text_muted']};
-    letter-spacing: 1.3px;
+    letter-spacing: 1.4px;
     background: transparent;
 }}
 
 QPushButton#NavButton {{
     text-align: left;
-    padding: 10px 14px;
-    border-radius: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
     border: 1px solid transparent;
     background: transparent;
     color: {PALETTE['text_secondary']};
@@ -218,22 +234,21 @@ QPushButton#NavButton:hover {{
 QPushButton#NavButton[active="true"] {{
     background-color: {PALETTE['surface_alt']};
     border: 1px solid {PALETTE['border']};
-    border-left: 3px solid {PALETTE['gold']};
     color: {PALETTE['text']};
     font-weight: 600;
 }}
 
 QPushButton {{
-    background-color: {PALETTE['surface_alt']};
+    background-color: {PALETTE['surface']};
     color: {PALETTE['text']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 6px;
+    border-radius: 8px;
     padding: 7px 14px;
     font-weight: 500;
 }}
 
 QPushButton:hover {{
-    background-color: {PALETTE['surface_hover']};
+    background-color: {PALETTE['surface_alt']};
     border-color: {PALETTE['border_strong']};
 }}
 
@@ -244,11 +259,12 @@ QPushButton:pressed {{
 QPushButton:disabled {{
     color: {PALETTE['text_muted']};
     background-color: {PALETTE['surface']};
+    border-color: {PALETTE['border']};
 }}
 
 QPushButton#PrimaryButton {{
     background-color: {PALETTE['gold']};
-    color: #111216;
+    color: #101217;
     border: 1px solid {PALETTE['gold']};
     font-weight: 700;
 }}
@@ -258,10 +274,47 @@ QPushButton#PrimaryButton:hover {{
     border-color: {PALETTE['gold_hover']};
 }}
 
+QPushButton#PrimaryButton:disabled {{
+    background-color: #3D3525;
+    border-color: #3D3525;
+    color: #887E68;
+}}
+
+QPushButton#GhostButton {{
+    background-color: transparent;
+    color: {PALETTE['text_secondary']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 8px;
+    padding: 6px 12px;
+}}
+
+QPushButton#GhostButton:hover {{
+    background-color: {PALETTE['surface']};
+    color: {PALETTE['text']};
+    border-color: {PALETTE['border_strong']};
+}}
+
+QPushButton#IconToggle {{
+    background-color: {PALETTE['surface']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 7px;
+    padding: 6px;
+}}
+
+QPushButton#IconToggle:hover {{
+    background-color: {PALETTE['surface_alt']};
+    border-color: {PALETTE['border_strong']};
+}}
+
+QPushButton#IconToggle:checked {{
+    background-color: {PALETTE['gold_soft']};
+    border: 1px solid {PALETTE['gold']};
+}}
+
 QPushButton#DangerButton {{
     background-color: transparent;
     color: {PALETTE['crimson']};
-    border: 1px solid {PALETTE['crimson_soft']};
+    border: 1px solid #4A2420;
 }}
 
 QPushButton#DangerButton:hover {{
@@ -274,12 +327,13 @@ QPushButton#GenrePill {{
     color: {PALETTE['text_secondary']};
     border: 1px solid {PALETTE['border']};
     border-radius: 14px;
-    padding: 4px 11px;
+    padding: 5px 12px;
     font-size: 12px;
     font-weight: 500;
 }}
 
 QPushButton#GenrePill:hover {{
+    background-color: {PALETTE['surface_alt']};
     color: {PALETTE['text']};
     border-color: {PALETTE['border_strong']};
 }}
@@ -291,141 +345,215 @@ QPushButton#GenrePill:checked {{
     font-weight: 600;
 }}
 
-QPushButton#PresetCard {{
+QPushButton#ChoiceTile {{
     text-align: left;
     background-color: {PALETTE['surface']};
+    color: {PALETTE['text_secondary']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 8px;
+    border-radius: 9px;
     padding: 10px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
 }}
 
-QPushButton#PresetCard:hover {{
+QPushButton#ChoiceTile:hover {{
+    background-color: {PALETTE['surface_alt']};
+    color: {PALETTE['text']};
+    border-color: {PALETTE['border_strong']};
+}}
+
+QPushButton#ChoiceTile:checked {{
+    background-color: {PALETTE['gold_soft']};
+    color: {PALETTE['gold']};
+    border: 1px solid {PALETTE['gold']};
+    font-weight: 600;
+}}
+
+QLineEdit, QPlainTextEdit {{
+    background-color: {PALETTE['surface']};
+    color: {PALETTE['text']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 8px;
+    padding: 8px 12px;
+    selection-background-color: {PALETTE['gold']};
+    selection-color: #101217;
+}}
+
+QLineEdit:hover, QPlainTextEdit:hover {{
+    border-color: {PALETTE['border_strong']};
+}}
+
+QLineEdit:focus, QPlainTextEdit:focus {{
+    border: 1px solid {PALETTE['gold']};
+    background-color: #171B24;
+}}
+
+/* Seamless Modern Dropdowns with Crisp SVG Chevron */
+QComboBox {{
+    background-color: {PALETTE['surface']};
+    color: {PALETTE['text']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 8px;
+    padding: 7px 30px 7px 12px;
+    min-height: 20px;
+}}
+
+QComboBox:hover {{
     background-color: {PALETTE['surface_alt']};
     border-color: {PALETTE['border_strong']};
 }}
 
-QPushButton#PresetCard:checked {{
-    background-color: {PALETTE['gold_soft']};
+QComboBox:focus, QComboBox:on {{
     border: 1px solid {PALETTE['gold']};
-    color: {PALETTE['gold']};
-}}
-
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QPlainTextEdit {{
-    background-color: {PALETTE['surface']};
-    color: {PALETTE['text']};
-    border: 1px solid {PALETTE['border']};
-    border-radius: 6px;
-    padding: 6px 10px;
-    selection-background-color: {PALETTE['gold']};
-    selection-color: #111216;
-}}
-
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus {{
-    border: 1px solid {PALETTE['gold']};
-}}
-
-QComboBox {{
-    padding-right: 26px;
+    background-color: {PALETTE['surface_alt']};
 }}
 
 QComboBox::drop-down {{
     subcontrol-origin: padding;
-    subcontrol-position: top right;
-    width: 24px;
-    border-left: 1px solid {PALETTE['border']};
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
-    background-color: {PALETTE['surface_alt']};
+    subcontrol-position: center right;
+    width: 28px;
+    border: none;
+    background: transparent;
 }}
 
 QComboBox::down-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid {PALETTE['gold']};
+    image: url("{svgs['chevron_down']}");
+    width: 14px;
+    height: 14px;
 }}
 
-QSpinBox, QDoubleSpinBox {{
-    padding-right: 24px;
-}}
-
-QSpinBox::up-button, QDoubleSpinBox::up-button {{
-    subcontrol-origin: border;
-    subcontrol-position: top right;
-    width: 22px;
-    border-left: 1px solid {PALETTE['border']};
-    border-bottom: 1px solid {PALETTE['border']};
-    border-top-right-radius: 6px;
-    background-color: {PALETTE['surface_alt']};
-}}
-
-QSpinBox::down-button, QDoubleSpinBox::down-button {{
-    subcontrol-origin: border;
-    subcontrol-position: bottom right;
-    width: 22px;
-    border-left: 1px solid {PALETTE['border']};
-    border-bottom-right-radius: 6px;
-    background-color: {PALETTE['surface_alt']};
-}}
-
-QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
-QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
-    background-color: {PALETTE['surface_hover']};
-}}
-
-QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-bottom: 5px solid {PALETTE['gold']};
-}}
-
-QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid {PALETTE['gold']};
+QComboBox::down-arrow:on {{
+    image: url("{svgs['chevron_down_gold']}");
 }}
 
 QComboBox QAbstractItemView {{
-    background-color: {PALETTE['surface_alt']};
+    background-color: #181C26;
     color: {PALETTE['text']};
     border: 1px solid {PALETTE['border_strong']};
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
     selection-background-color: {PALETTE['gold_soft']};
     selection-color: {PALETTE['gold']};
-    padding: 4px;
 }}
 
-QFrame#FilmCard {{
+QComboBox QAbstractItemView::item {{
+    padding: 7px 12px;
+    border-radius: 5px;
+    min-height: 22px;
+}}
+
+QComboBox QAbstractItemView::item:hover {{
+    background-color: {PALETTE['surface_hover']};
+}}
+
+/* Clean SpinBox with SVG Chevrons */
+QSpinBox {{
     background-color: {PALETTE['surface']};
+    color: {PALETTE['text']};
     border: 1px solid {PALETTE['border']};
     border-radius: 8px;
+    padding: 7px 28px 7px 12px;
 }}
 
-QFrame#FilmCard:hover {{
+QSpinBox:hover {{
+    border-color: {PALETTE['border_strong']};
+}}
+
+QSpinBox:focus {{
+    border: 1px solid {PALETTE['gold']};
+}}
+
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 24px;
+    border: none;
+    background: transparent;
+}}
+
+QSpinBox::up-button {{
+    subcontrol-position: top right;
+}}
+
+QSpinBox::down-button {{
+    subcontrol-position: bottom right;
+}}
+
+QSpinBox::up-arrow {{
+    image: url("{svgs['chevron_up']}");
+    width: 11px;
+    height: 11px;
+}}
+
+QSpinBox::down-arrow {{
+    image: url("{svgs['chevron_down']}");
+    width: 11px;
+    height: 11px;
+}}
+
+/* Crisp Checkbox with Real SVG Checkmark */
+QCheckBox {{
+    spacing: 8px;
+    color: {PALETTE['text_secondary']};
+    background: transparent;
+}}
+
+QCheckBox:hover {{
+    color: {PALETTE['text']};
+}}
+
+QCheckBox::indicator {{
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
+    border: 1px solid {PALETTE['border_strong']};
+    background-color: {PALETTE['surface']};
+}}
+
+QCheckBox::indicator:hover {{
+    border-color: {PALETTE['gold']};
+}}
+
+QCheckBox::indicator:checked {{
+    background-color: {PALETTE['gold']};
+    border-color: {PALETTE['gold']};
+    image: url("{svgs['check_dark']}");
+}}
+
+/* Cards & Panels */
+QFrame#PosterCard, QFrame#FilmCard {{
+    background-color: {PALETTE['surface']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 10px;
+}}
+
+QFrame#PosterCard:hover, QFrame#FilmCard:hover {{
     background-color: {PALETTE['surface_alt']};
     border-color: {PALETTE['border_strong']};
 }}
 
-QFrame#FilmCard[selected="true"] {{
+QFrame#PosterCard[selected="true"], QFrame#FilmCard[selected="true"] {{
     background-color: {PALETTE['surface_alt']};
-    border: 1px solid {PALETTE['gold']};
+    border: 1.5px solid {PALETTE['gold']};
 }}
 
 QFrame#PanelBox {{
     background-color: {PALETTE['surface']};
     border: 1px solid {PALETTE['border']};
-    border-radius: 8px;
+    border-radius: 10px;
+}}
+
+QFrame#SubtleBar {{
+    background-color: {PALETTE['surface']};
+    border: 1px solid {PALETTE['border']};
+    border-radius: 10px;
 }}
 
 QProgressBar {{
     background-color: {PALETTE['surface_alt']};
     border: 1px solid {PALETTE['border']};
     border-radius: 4px;
-    height: 8px;
+    height: 7px;
     text-align: center;
 }}
 
@@ -441,40 +569,24 @@ QScrollArea {{
 
 QScrollBar:vertical {{
     background: transparent;
-    width: 9px;
+    width: 8px;
     margin: 2px;
 }}
 
 QScrollBar::handle:vertical {{
-    background: {PALETTE['border_strong']};
-    min-height: 28px;
+    background: #2C3242;
+    min-height: 30px;
     border-radius: 4px;
 }}
 
 QScrollBar::handle:vertical:hover {{
-    background: {PALETTE['text_muted']};
+    background: #424A5E;
 }}
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
 }}
-
-QCheckBox {{
-    spacing: 8px;
-    color: {PALETTE['text_secondary']};
-    background: transparent;
-}}
-
-QCheckBox::indicator {{
-    width: 16px;
-    height: 16px;
-    border-radius: 4px;
-    border: 1px solid {PALETTE['border_strong']};
-    background-color: {PALETTE['surface']};
-}}
-
-QCheckBox::indicator:checked {{
-    background-color: {PALETTE['gold']};
-    border-color: {PALETTE['gold']};
-}}
 """
+
+
+APP_STYLESHEET = build_stylesheet()

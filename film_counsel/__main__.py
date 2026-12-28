@@ -19,13 +19,13 @@ def launch_gui(data_dir: Path | None = None, *, no_splash: bool = False) -> int:
     from film_counsel.seed_catalog import ensure_seeded
     from film_counsel.ui.main_window import FilmCounselWindow
     from film_counsel.ui.splash import FilmCounselSplash
-    from film_counsel.ui.theme import APP_STYLESHEET
+    from film_counsel.ui.theme import build_stylesheet
 
     app = QApplication(sys.argv)
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
-    app.setStyleSheet(APP_STYLESHEET)
+    app.setStyleSheet(build_stylesheet())
 
     root = data_dir or get_app_data_dir()
 

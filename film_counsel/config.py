@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from film_counsel import __app_name__
+from film_counsel.models import TasteProfile
 
 
 def get_app_data_dir() -> Path:
@@ -45,6 +46,14 @@ class AppSettings:
     default_result_limit: int = 36
     default_sort: str = "counsel_score"
     default_order: str = "desc"
+    view_mode: str = "grid"  # "grid" | "list"
+    taste_profile: dict[str, object] = field(default_factory=lambda: TasteProfile().to_dict())
+
+    def get_taste_profile(self) -> TasteProfile:
+        return TasteProfile.from_dict(self.taste_profile)
+
+    def set_taste_profile(self, profile: TasteProfile) -> None:
+        self.taste_profile = profile.to_dict()
 
     @classmethod
     def config_path(cls, data_dir: Path | None = None) -> Path:

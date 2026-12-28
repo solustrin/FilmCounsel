@@ -101,6 +101,44 @@ class FilterQuery:
 
 
 @dataclass(slots=True)
+class TasteProfile:
+    """Explicit user preference profile gathered via the Counsel Taste Calibration flow."""
+
+    completed: bool = False
+    favorite_genres: tuple[str, ...] = ()
+    era_preference: str = "any"         # "any" | "modern" | "nineties_2010s" | "classics"
+    runtime_preference: str = "any"     # "any" | "short" | "standard" | "epic"
+    discovery_style: str = "balanced"   # "acclaimed" | "balanced" | "hidden_gems"
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "completed": self.completed,
+            "favorite_genres": list(self.favorite_genres),
+            "era_preference": self.era_preference,
+            "runtime_preference": self.runtime_preference,
+            "discovery_style": self.discovery_style,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, object] | None) -> "TasteProfile":
+        if not isinstance(data, dict):
+            return cls()
+        genres_raw = data.get("favorite_genres")
+        genres = (
+            tuple(str(g) for g in genres_raw if isinstance(g, str) and g.strip())
+            if isinstance(genres_raw, (list, tuple))
+            else ()
+        )
+        return cls(
+            completed=bool(data.get("completed", False)),
+            favorite_genres=genres,
+            era_preference=str(data.get("era_preference") or "any"),
+            runtime_preference=str(data.get("runtime_preference") or "any"),
+            discovery_style=str(data.get("discovery_style") or "balanced"),
+        )
+
+
+@dataclass(slots=True)
 class CounselPreset:
     """Curated recommendation lens for the Counsel view."""
 
