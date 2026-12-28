@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QStackedWidget, QWidget
+import random
+import time
+
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap, QTransform
+from PySide6.QtWidgets import QFrame, QGraphicsOpacityEffect, QPushButton, QStackedWidget, QWidget
 
 
 def fade_in_widget(
@@ -181,3 +185,124 @@ class ToastBanner(QFrame):
         anim.finished.connect(_done)
         self._fade_anim = anim
         anim.start()
+
+
+class SurpriseButton(QPushButton):
+    """Animated Surprise button with 60 FPS spinning shuffle icon, shimmer sweep, and genre slot-roll."""
+
+    roll_finished = Signal(str)  # final chosen genre
+
+    def __init__(self, label: str = "Surprise", parent: QWidget | None = None) -> None:
+        super().__init__(label, parent)
+        from film_counsel.ui.icons import svg_icon, svg_pixmap
+
+        self._base_label = label
+        self._base_pixmap = svg_pixmap("shuffle", "#121418", 14)
+        self._svg_icon_fn = svg_icon
+        self.setObjectName("PrimaryButton")
+        self.setIcon(QIcon(self._base_pixmap))
+        self.setMinimumWidth(116)
+
+        self._spinning = False
+        self._start_time = 0.0
+        self._duration = 0.52
+        self._shimmer_t = -1.0
+        self._roll_pool: list[str] = []
+        self._target_genre = ""
+        self._last_slot_idx = -1
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)  # 60 FPS
+        self._timer.timeout.connect(self._on_tick)
+
+        self._restore_timer = QTimer(self)
+        self._restore_timer.setSingleShot(True)
+        self._restore_timer.setInterval(700)
+        self._restore_timer.timeout.connect(self._restore_label)
+
+    def start_roll(self, target_genre: str, preview_genres: tuple[str, ...]) -> None:
+        """Spin icon 360°, sweep shimmer, slot-roll preview genres, then emit roll_finished."""
+        self._restore_timer.stop()
+        self._target_genre = target_genre
+        others = [g for g in preview_genres if g != target_genre]
+        random.shuffle(others)
+        self._roll_pool = others[:4] + [target_genre]
+        self._last_slot_idx = -1
+        self._start_time = time.monotonic()
+        self._spinning = True
+        self._shimmer_t = 0.0
+        self._timer.start()
+
+    def _on_tick(self) -> None:
+        elapsed = time.monotonic() - self._start_time
+        t = min(1.0, elapsed / self._duration)
+        eased = 1.0 - (1.0 - t) ** 3
+
+        # Rotate shuffle icon smoothly through 360°
+        angle = 360.0 * eased
+        self.setIcon(self._rotated_icon(angle))
+
+        # Diagonal champagne shimmer progress
+        self._shimmer_t = t
+
+        # Rapid genre slot-roll stepping toward the target genre
+        slot_idx = min(len(self._roll_pool) - 1, int(eased * len(self._roll_pool)))
+        if slot_idx != self._last_slot_idx:
+            self._last_slot_idx = slot_idx
+            self.setText(self._roll_pool[slot_idx])
+
+        self.update()
+
+        if t >= 1.0:
+            self._timer.stop()
+            self._spinning = False
+            self._shimmer_t = -1.0
+            self.setIcon(QIcon(self._base_pixmap))
+            self.setText(self._target_genre)
+            self.update()
+            self._restore_timer.start()
+            self.roll_finished.emit(self._target_genre)
+
+    def _restore_label(self) -> None:
+        if not self._spinning:
+            self.setText(self._base_label)
+
+    def _rotated_icon(self, angle: float) -> QIcon:
+        src = self._base_pixmap
+        size = src.size()
+        dpr = src.devicePixelRatio()
+        canvas = QPixmap(size)
+        canvas.setDevicePixelRatio(dpr)
+        canvas.fill(Qt.GlobalColor.transparent)
+
+        logical_w = size.width() / dpr
+        logical_h = size.height() / dpr
+
+        p = QPainter(canvas)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        p.translate(logical_w / 2.0, logical_h / 2.0)
+        p.rotate(angle)
+        p.translate(-logical_w / 2.0, -logical_h / 2.0)
+        p.drawPixmap(0, 0, src)
+        p.end()
+        return QIcon(canvas)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if 0.0 <= self._shimmer_t <= 1.0:
+            p = QPainter(self)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(self.rect()), 9, 9)
+            p.setClipPath(clip)
+
+            w = float(self.width())
+            h = float(self.height())
+            sweep_x = -w * 0.4 + (w * 1.8) * self._shimmer_t
+            grad = QLinearGradient(sweep_x - 36, 0, sweep_x + 36, h)
+            grad.setColorAt(0.0, QColor(255, 250, 232, 0))
+            grad.setColorAt(0.5, QColor(255, 250, 232, 115))
+            grad.setColorAt(1.0, QColor(255, 250, 232, 0))
+            p.fillRect(self.rect(), QBrush(grad))
+            p.end()

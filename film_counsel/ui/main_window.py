@@ -46,7 +46,13 @@ from film_counsel.net import SafeHttpClient
 from film_counsel.providers.enrichment import FilmEnricher
 from film_counsel.providers.imdb_datasets import CATALOG_SYNC_SCHEMA_VERSION, SyncResult
 from film_counsel.recommender import CounselEngine
-from film_counsel.ui.animations import AnimatedStackedWidget, CollapsiblePanel, ToastBanner
+from film_counsel.ui.animations import (
+    AnimatedStackedWidget,
+    CollapsiblePanel,
+    SurpriseButton,
+    ToastBanner,
+    fade_in_widget,
+)
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE
 from film_counsel.ui.widgets import (
@@ -394,11 +400,10 @@ class FilmCounselWindow(QMainWindow):
         self.filters_toggle_btn.clicked.connect(self._toggle_filters_panel)
         strip.addWidget(self.filters_toggle_btn)
 
-        self.surprise_btn = QPushButton("Surprise")
-        self.surprise_btn.setObjectName("PrimaryButton")
-        self.surprise_btn.setIcon(svg_icon("shuffle", "#121418", 14))
+        self.surprise_btn = SurpriseButton("Surprise")
         self.surprise_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.surprise_btn.clicked.connect(self._on_surprise_me)
+        self.surprise_btn.roll_finished.connect(self._apply_surprise_genre)
         strip.addWidget(self.surprise_btn)
 
         self.view_toggle_btn = QPushButton()
@@ -640,8 +645,12 @@ class FilmCounselWindow(QMainWindow):
 
     def _on_surprise_me(self) -> None:
         genre = self.engine.surprise_genre()
+        self.surprise_btn.start_roll(genre, ALL_GENRES)
+
+    def _apply_surprise_genre(self, genre: str) -> None:
         self._discover_limit = 30
         self.genre_bar.set_selected_genres((genre,))
+        fade_in_widget(self.discover_grid_host, duration_ms=220, start_opacity=0.2)
         self._log_current_discover_session()
         self.toast.show_message(f"Exploring {genre}")
 
