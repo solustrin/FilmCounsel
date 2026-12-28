@@ -233,18 +233,6 @@ def compose_hero_banner(discover_path: Path, detail_path: Path, out_path: Path) 
     if not logo_pix.isNull():
         p.drawPixmap(QRectF(78, 124, 108, 108), logo_pix, QRectF(logo_pix.rect()))
 
-    # Version pill beside logo
-    badge_rect = QRectF(204, 162, 106, 32)
-    badge_path = QPainterPath()
-    badge_path.addRoundedRect(badge_rect, 16, 16)
-    p.fillPath(badge_path, QBrush(QColor(212, 163, 89, 34)))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(QColor(212, 163, 89, 130), 1.4))
-    p.drawPath(badge_path)
-    p.setFont(QFont(UI_FONT, 12, QFont.Weight.Bold))
-    p.setPen(QColor("#E6BE78"))
-    p.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, "v1.0.0")
-
     # Main Title: Film Counsel
     title_font = QFont(UI_FONT, 50, QFont.Weight.ExtraBold)
     title_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, -0.6)
