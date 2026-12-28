@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Film Counsel" width="100%" />
+  <img src="docs/images/hero.png" alt="Film Counsel" width="100%" />
 </p>
 
 # Film Counsel
 
-A desktop movie discovery and recommendation app. Started as a rewrite of my older [movie-suggestion-system](https://github.com/solustrin/movie-suggestion-system), rebuilt with a proper desktop UI, a local catalog, and recommendations that actually learn what you like.
+A desktop movie discovery and recommendation app. Built as a full rewrite of my old [movie-suggestion-system](https://github.com/solustrin/movie-suggestion-system), with a local catalog, proper desktop UI, and recommendations that adapt to what you watch.
 
 ## Download
 
-Grab `FilmCounsel.exe` from the [latest release](https://github.com/solustrin/FilmCounsel/releases/latest) and run it directly — no install needed.
+Grab `FilmCounsel.exe` from the [latest release](https://github.com/solustrin/FilmCounsel/releases/latest) and run it directly (no installer required).
 
 ## What it does
 

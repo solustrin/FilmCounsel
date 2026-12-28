@@ -349,7 +349,7 @@ def main() -> int:
 
     discover_path, detail_path, settings_path = capture_live_screenshots(app)
     print(f"Captured live previews: {discover_path.name}, {detail_path.name}, {settings_path.name}")
-    compose_hero_banner(discover_path, detail_path, OUT_DIR / "banner.png")
+    compose_hero_banner(discover_path, detail_path, OUT_DIR / "hero.png")
     return 0
 
 
