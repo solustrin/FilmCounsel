@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QWidget
 
 from film_counsel import __version__
 from film_counsel.config import get_assets_dir
+from film_counsel.ui.fonts import DISPLAY_FONT, UI_FONT
 
 
 def _clamp01(x: float) -> float:
@@ -182,20 +183,20 @@ class FilmCounselSplash(QWidget):
 
         p.save()
         p.setOpacity(title_t)
-        title_font = QFont("Georgia", 31)
+        title_font = QFont(DISPLAY_FONT, 31)
         title_font.setWeight(QFont.Weight.Bold)
         p.setFont(title_font)
-        p.setPen(QColor("#F4F0E8"))
+        p.setPen(QColor("#F2EFE8"))
         p.drawText(text_x, int(title_y + 24 + (1.0 - title_t) * 10), "Film Counsel")
         p.restore()
 
         p.save()
         p.setOpacity(sub_t)
-        sub_font = QFont("Segoe UI", 9)
+        sub_font = QFont(UI_FONT, 9)
         sub_font.setWeight(QFont.Weight.DemiBold)
         sub_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.0)
         p.setFont(sub_font)
-        p.setPen(QColor("#D4A359"))
+        p.setPen(QColor("#D8AA62"))
         p.drawText(
             text_x + 2,
             int(title_y + 49 + (1.0 - sub_t) * 8),
@@ -204,7 +205,7 @@ class FilmCounselSplash(QWidget):
         p.restore()
 
         # Version stamp top-right
-        ver_font = QFont("Segoe UI", 9)
+        ver_font = QFont(UI_FONT, 9)
         ver_font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.0)
         p.setFont(ver_font)
         p.setPen(QColor(241, 238, 232, 145))
@@ -232,7 +233,7 @@ class FilmCounselSplash(QWidget):
         p.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 2, 2)
 
         # Live status caption
-        status_font = QFont("Segoe UI", 10)
+        status_font = QFont(UI_FONT, 10)
         p.setFont(status_font)
         p.setPen(QColor("#B6BBC6"))
         p.drawText(bar_x, bar_y + 22, self._status_text)

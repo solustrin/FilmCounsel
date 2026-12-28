@@ -1,4 +1,6 @@
-"""Main desktop window for Film Counsel — poster-forward editorial cinema UI with real SVG icons."""
+"""Ground-up minimalist Film Counsel window — Top Bar navigation, full-width poster gallery,
+and slide-over MovieDetailSheet for an airy, calm, clutter-free experience.
+"""
 
 from __future__ import annotations
 
@@ -29,7 +31,6 @@ from PySide6.QtWidgets import (
 from film_counsel import __app_name__, __version__
 from film_counsel.config import (
     ALL_GENRES,
-    SORT_OPTIONS,
     AppSettings,
     get_app_data_dir,
     get_assets_dir,
@@ -49,17 +50,30 @@ from film_counsel.ui.animations import AnimatedStackedWidget, CollapsiblePanel, 
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE
 from film_counsel.ui.widgets import (
-    DetailInspector,
-    FilmCard,
+    CinemaTile,
+    FilmRow,
     GenrePillBar,
-    PosterCard,
+    MovieDetailSheet,
     TasteCalibrationWidget,
 )
 from film_counsel.ui.workers import EnrichFilmWorker, ImdbSyncWorker, PosterWorker
 
+_QUICK_GENRES: tuple[str, ...] = (
+    "Drama",
+    "Comedy",
+    "Action",
+    "Sci-Fi",
+    "Thriller",
+    "Horror",
+    "Animation",
+    "Mystery",
+    "Romance",
+    "Documentary",
+)
+
 
 class FilmCounselWindow(QMainWindow):
-    """Handcrafted three-column desktop interface for Film Counsel."""
+    """Calm, spacious, full-width desktop cinema interface for Film Counsel."""
 
     def __init__(
         self,
@@ -80,28 +94,28 @@ class FilmCounselWindow(QMainWindow):
         self.pool.setMaxThreadCount(8)
 
         self._poster_cache: OrderedDict[str, QImage] = OrderedDict()
-        self._poster_cache_max = 200
+        self._poster_cache_max = 220
         self._poster_inflight: set[str] = set()
         self._enrich_queue: deque[tuple[Film, bool]] = deque()
         self._enrich_inflight: set[str] = set()
         self._enrich_attempted: set[str] = set()
         self._max_bg_enrich_concurrency = 4
         self._prewarm_done = False
-        self._active_cards: dict[str, list[PosterCard | FilmCard]] = {}
-        self._selected_imdb_id: str | None = None
+
+        self._active_cards: dict[str, list[CinemaTile | FilmRow]] = {}
         self._last_discover_films: list[Film] = []
-        self._discover_limit = 24
-        self._grid_columns = 3
+        self._discover_limit = 30
+        self._grid_columns = 5
         self._current_preset_key = "for_you"
-        self._watchlist_filter = "all"
+        self._watchlist_tab = "to_watch"
         self._view_mode = self.settings.view_mode if self.settings.view_mode in ("grid", "list") else "grid"
         self._editing_taste = False
         self._similar_mode_film: Film | None = None
         self._sync_running = False
 
         self.setWindowTitle(f"{__app_name__}")
-        self.resize(1400, 880)
-        self.setMinimumSize(1120, 700)
+        self.resize(1380, 860)
+        self.setMinimumSize(1020, 680)
 
         icon_path = get_assets_dir() / "logo.ico"
         if not icon_path.exists():
@@ -112,51 +126,68 @@ class FilmCounselWindow(QMainWindow):
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(180)
-        self._search_timer.timeout.connect(self._on_discover_filter_changed)
+        self._search_timer.timeout.connect(self._on_search_triggered)
 
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
-        self._resize_timer.setInterval(120)
+        self._resize_timer.setInterval(110)
         self._resize_timer.timeout.connect(self._on_responsive_relayout)
 
         self._build_ui()
+        self.detail_sheet = MovieDetailSheet(self)
+        self.detail_sheet.watchlist_save_requested.connect(self._on_watchlist_save)
+        self.detail_sheet.watchlist_remove_requested.connect(self._on_watchlist_remove)
+        self.detail_sheet.find_similar_requested.connect(self._on_find_similar)
+        self.detail_sheet.dismiss_requested.connect(self._on_dismiss_film)
+
         self.toast = ToastBanner(self)
         self._setup_shortcuts()
+
         self._switch_page(0)
         self.refresh_discover(log_session=False)
         self.refresh_counsel()
         self.refresh_watchlist()
-        self.refresh_history()
         self.refresh_data_stats()
 
-        if self._last_discover_films:
-            self._select_film(self._last_discover_films[0])
-
-        # Automatically download the full movie catalog on startup if not yet synced (or needs schema upgrade)
+        # Automatically download the full movie catalog on first startup
         if self._needs_initial_full_sync():
             QTimer.singleShot(500, self._start_imdb_sync)
 
+    def _needs_initial_full_sync(self) -> bool:
+        if not self.settings.enable_online_enrichment:
+            return False
+        schema = self.db.get_meta("catalog_sync_schema", "")
+        return schema != CATALOG_SYNC_SCHEMA_VERSION or self.db.film_count() < 1000
+
+    # ------------------------------------------------------------------
+    # Shortcuts & Responsive Grid Sizing
+    # ------------------------------------------------------------------
     def _setup_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_search)
         QShortcut(QKeySequence("Escape"), self, activated=self._handle_escape)
 
     def _focus_search(self) -> None:
-        self._switch_page(0)
         self.search_input.setFocus()
         self.search_input.selectAll()
 
     def _handle_escape(self) -> None:
-        if self.genre_drawer.is_expanded():
+        if self.detail_sheet.isVisible():
+            self.detail_sheet.dismiss_sheet()
+        elif self.genre_drawer.is_expanded():
             self._toggle_genres_panel()
+        elif self.filters_drawer.is_expanded():
+            self._toggle_filters_panel()
         elif self.search_input.text():
             self.search_input.clear()
 
     def _compute_poster_columns(self) -> int:
-        center_w = max(560, self.width() - 210 - 342 - 64)
-        return max(2, min(5, center_w // 238))
+        usable = max(620, self.width() - 88)
+        return max(3, min(8, usable // 214))
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if hasattr(self, "detail_sheet") and self.detail_sheet.isVisible():
+            self.detail_sheet.sync_geometry()
         if hasattr(self, "toast") and self.toast.isVisible():
             self.toast._reposition()
         new_cols = self._compute_poster_columns()
@@ -177,147 +208,103 @@ class FilmCounselWindow(QMainWindow):
         elif idx == 1 and self.counsel_stack.currentIndex() == 1:
             self.refresh_counsel(shuffle=False)
 
-    def _needs_initial_full_sync(self) -> bool:
-        if not self.settings.enable_online_enrichment:
-            return False
-        schema = self.db.get_meta("catalog_sync_schema", "")
-        return schema != CATALOG_SYNC_SCHEMA_VERSION or self.db.film_count() < 1000
-
     # ------------------------------------------------------------------
-    # Root Layout
+    # Root Layout: Calm Top Bar + Full-Width Content Stack
     # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
+        root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_nav_rail())
+        root.addWidget(self._build_top_bar())
 
         self.stack = AnimatedStackedWidget(duration_ms=170)
         self.stack.addWidget(self._build_discover_page())   # 0
         self.stack.addWidget(self._build_counsel_page())    # 1
         self.stack.addWidget(self._build_watchlist_page())  # 2
-        self.stack.addWidget(self._build_history_page())    # 3
-        self.stack.addWidget(self._build_data_page())       # 4
+        self.stack.addWidget(self._build_settings_page())   # 3
         root.addWidget(self.stack, 1)
 
-        self.inspector = DetailInspector()
-        self.inspector.watchlist_save_requested.connect(self._on_watchlist_save)
-        self.inspector.watchlist_remove_requested.connect(self._on_watchlist_remove)
-        self.inspector.find_similar_requested.connect(self._on_find_similar)
-        self.inspector.dismiss_requested.connect(self._on_dismiss_film)
-        root.addWidget(self.inspector)
+    def _build_top_bar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("TopBar")
+        bar.setFixedHeight(64)
 
-    def _build_nav_rail(self) -> QWidget:
-        rail = QWidget()
-        rail.setObjectName("NavRail")
-        rail.setFixedWidth(220)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(28, 0, 28, 0)
+        row.setSpacing(18)
 
-        layout = QVBoxLayout(rail)
-        layout.setContentsMargins(16, 20, 16, 18)
-        layout.setSpacing(5)
-
+        # Brand mark + Lora wordmark
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
         logo_lbl = QLabel()
-        logo_lbl.setFixedSize(38, 38)
+        logo_lbl.setFixedSize(32, 32)
         logo_lbl.setStyleSheet("background: transparent;")
         logo_pix = QPixmap(str(get_assets_dir() / "logo.png"))
         if not logo_pix.isNull():
             logo_lbl.setPixmap(
                 logo_pix.scaled(
-                    38,
-                    38,
+                    32, 32,
                     Qt.AspectRatioMode.KeepAspectRatio,
                     Qt.TransformationMode.SmoothTransformation,
                 )
             )
         brand_row.addWidget(logo_lbl)
 
-        brand_text = QVBoxLayout()
-        brand_text.setSpacing(1)
-        t_lbl = QLabel("Film Counsel")
-        t_lbl.setObjectName("BrandTitle")
-        s_lbl = QLabel("CURATED CINEMA")
-        s_lbl.setObjectName("BrandSub")
-        brand_text.addWidget(t_lbl)
-        brand_text.addWidget(s_lbl)
-        brand_row.addLayout(brand_text)
-        layout.addLayout(brand_row)
+        wordmark = QLabel("Film Counsel")
+        wordmark.setObjectName("BrandWordmark")
+        brand_row.addWidget(wordmark)
+        row.addLayout(brand_row)
 
-        layout.addSpacing(22)
+        row.addSpacing(12)
 
-        sec_lbl = QLabel("NAVIGATION")
-        sec_lbl.setObjectName("SectionHeading")
-        layout.addWidget(sec_lbl)
-        layout.addSpacing(4)
-
+        # 4 Calm Pill Navigation Tabs
         self._nav_specs: list[tuple[str, str, int]] = [
             ("Discover", "compass", 0),
-            ("Counsel Picks", "sparkles", 1),
+            ("For You", "sparkles", 1),
             ("Watchlist", "bookmark", 2),
-            ("History", "clock", 3),
-            ("Catalog", "database", 4),
+            ("Settings", "sliders", 3),
         ]
         self._nav_buttons: list[QPushButton] = []
+        nav_row = QHBoxLayout()
+        nav_row.setSpacing(4)
         for label, icon_name, idx in self._nav_specs:
-            btn = QPushButton(f"  {label}")
-            btn.setObjectName("NavButton")
-            btn.setIcon(svg_icon(icon_name, PALETTE["text_secondary"], 16))
-            btn.setIconSize(QSize(16, 16))
+            btn = QPushButton(f" {label}")
+            btn.setObjectName("NavTab")
+            btn.setIcon(svg_icon(icon_name, PALETTE["text_secondary"], 15))
+            btn.setIconSize(QSize(15, 15))
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _=False, page=idx: self._switch_page(page))
             self._nav_buttons.append(btn)
-            layout.addWidget(btn)
+            nav_row.addWidget(btn)
+        row.addLayout(nav_row)
 
-        layout.addStretch(1)
+        row.addStretch(1)
 
-        # Simple catalog summary card
-        status_card = QFrame()
-        status_card.setObjectName("PanelBox")
-        sc_layout = QVBoxLayout(status_card)
-        sc_layout.setContentsMargins(12, 11, 12, 11)
-        sc_layout.setSpacing(5)
-
-        mode_row = QHBoxLayout()
-        mode_row.setContentsMargins(0, 0, 0, 0)
-        mode_row.setSpacing(6)
-        film_lbl = QLabel()
-        film_lbl.setStyleSheet("background: transparent;")
-        film_lbl.setPixmap(svg_pixmap("film", PALETTE["gold"], 13))
-        mode_row.addWidget(film_lbl)
-
-        mode_lbl = QLabel("CATALOG")
-        mode_lbl.setStyleSheet(
-            f"font-size: 9.5px; font-weight: 700; color: {PALETTE['gold']}; "
-            f"letter-spacing: 1.2px; background: transparent;"
+        # Subtle background catalog sync indicator pill (only shown while updating)
+        self.top_sync_pill = QLabel("")
+        self.top_sync_pill.setVisible(False)
+        self.top_sync_pill.setStyleSheet(
+            f"font-size: 11.5px; font-weight: 600; color: {PALETTE['gold']}; "
+            f"background: {PALETTE['gold_soft']}; border: 1px solid rgba(216, 170, 98, 0.35); "
+            "border-radius: 13px; padding: 4px 12px;"
         )
-        mode_row.addWidget(mode_lbl, 1)
-        sc_layout.addLayout(mode_row)
+        row.addWidget(self.top_sync_pill)
 
-        self.rail_count_lbl = QLabel("Loading catalog...")
-        self.rail_count_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['text']}; font-weight: 600; background: transparent;"
-        )
-        self.rail_sync_bar = QProgressBar()
-        self.rail_sync_bar.setRange(0, 100)
-        self.rail_sync_bar.setValue(0)
-        self.rail_sync_bar.setTextVisible(False)
-        self.rail_sync_bar.setFixedHeight(5)
-        self.rail_sync_bar.setVisible(False)
+        # Right-aligned pill Search bar
+        self.search_input = QLineEdit()
+        self.search_input.setObjectName("TopSearch")
+        self.search_input.setFixedWidth(290)
+        self.search_input.setPlaceholderText("Search movies...  (Ctrl+F)")
+        self.search_input.setClearButtonEnabled(True)
+        search_action = QAction(svg_icon("search", PALETTE["text_muted"], 14), "", self.search_input)
+        self.search_input.addAction(search_action, QLineEdit.ActionPosition.LeadingPosition)
+        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
+        row.addWidget(self.search_input)
 
-        ver_lbl = QLabel(f"Film Counsel v{__version__}")
-        ver_lbl.setStyleSheet(
-            f"font-size: 10.5px; color: {PALETTE['text_muted']}; background: transparent;"
-        )
-        sc_layout.addWidget(self.rail_count_lbl)
-        sc_layout.addWidget(self.rail_sync_bar)
-        sc_layout.addWidget(ver_lbl)
-        layout.addWidget(status_card)
-
-        return rail
+        return bar
 
     def _switch_page(self, index: int) -> None:
         self.stack.setCurrentIndexAnimated(index)
@@ -325,145 +312,105 @@ class FilmCounselWindow(QMainWindow):
             active = i == index
             btn.setProperty("active", active)
             icon_name = self._nav_specs[i][1]
-            icon_color = PALETTE["gold"] if active else PALETTE["text_secondary"]
-            btn.setIcon(svg_icon(icon_name, icon_color, 16))
+            btn.setIcon(svg_icon(icon_name, PALETTE["gold"] if active else PALETTE["text_secondary"], 15))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
+
         if index == 1:
             self._similar_mode_film = None
             self.refresh_counsel()
         elif index == 2:
             self.refresh_watchlist()
         elif index == 3:
-            self.refresh_history()
-        elif index == 4:
             self.refresh_data_stats()
 
+    def _on_search_triggered(self) -> None:
+        if self.search_input.text().strip() and self.stack.currentIndex() != 0:
+            self._switch_page(0)
+        self._discover_limit = 30
+        self.refresh_discover(log_session=False)
+
     # ------------------------------------------------------------------
-    # Page 0: Discover (Clean, Uncluttered Poster Browser)
+    # Page 0: Discover (Full-Width Breathable Poster Gallery)
     # ------------------------------------------------------------------
     def _build_discover_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 18, 24, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(32, 20, 32, 0)
+        layout.setSpacing(14)
 
-        # Row 1: Minimal Header (Title + subtle count | View Toggle + Surprise Me)
-        header_row = QHBoxLayout()
-        header_row.setSpacing(8)
-        title = QLabel("Discover")
-        title.setObjectName("PageTitle")
-        header_row.addWidget(title)
+        # Single Serene Filter Strip (Quick Genres on left | Sort, Filters, Surprise, View on right)
+        strip = QHBoxLayout()
+        strip.setSpacing(7)
 
-        self.discover_summary_lbl = QLabel("")
-        self.discover_summary_lbl.setStyleSheet(
-            f"font-size: 12.5px; color: {PALETTE['text_muted']}; padding-left: 8px; padding-top: 6px; background: transparent;"
-        )
-        header_row.addWidget(self.discover_summary_lbl, 1)
+        self._quick_genre_btns: dict[str, QPushButton] = {}
+        all_btn = QPushButton("All")
+        all_btn.setObjectName("GenrePill")
+        all_btn.setCheckable(True)
+        all_btn.setChecked(True)
+        all_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        all_btn.clicked.connect(self._clear_genres_quick)
+        self._quick_genre_btns["__all__"] = all_btn
+        strip.addWidget(all_btn)
 
-        self.grid_view_btn = QPushButton()
-        self.grid_view_btn.setObjectName("IconToggle")
-        self.grid_view_btn.setCheckable(True)
-        self.grid_view_btn.setChecked(self._view_mode == "grid")
-        self.grid_view_btn.setFixedSize(34, 34)
-        self.grid_view_btn.setToolTip("Poster Grid")
-        self.grid_view_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.grid_view_btn.clicked.connect(lambda: self._set_view_mode("grid"))
-        header_row.addWidget(self.grid_view_btn)
+        for genre in _QUICK_GENRES:
+            btn = QPushButton(genre)
+            btn.setObjectName("GenrePill")
+            btn.setCheckable(True)
+            btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            btn.clicked.connect(lambda _=False, g=genre: self._toggle_quick_genre(g))
+            self._quick_genre_btns[genre] = btn
+            strip.addWidget(btn)
 
-        self.list_view_btn = QPushButton()
-        self.list_view_btn.setObjectName("IconToggle")
-        self.list_view_btn.setCheckable(True)
-        self.list_view_btn.setChecked(self._view_mode == "list")
-        self.list_view_btn.setFixedSize(34, 34)
-        self.list_view_btn.setToolTip("List View")
-        self.list_view_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.list_view_btn.clicked.connect(lambda: self._set_view_mode("list"))
-        header_row.addWidget(self.list_view_btn)
-        self._refresh_view_toggle_icons()
-
-        self.surprise_btn = QPushButton("Surprise Me")
-        self.surprise_btn.setObjectName("PrimaryButton")
-        self.surprise_btn.setIcon(svg_icon("shuffle", "#101217", 14))
-        self.surprise_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.surprise_btn.clicked.connect(self._on_surprise_me)
-        header_row.addWidget(self.surprise_btn)
-        layout.addLayout(header_row)
-
-        # Row 2: Single Unified Search + Essential Filters Strip
-        bar_row = QHBoxLayout()
-        bar_row.setSpacing(8)
-
-        self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Search movies or directors... (Ctrl+F)")
-        self.search_input.setClearButtonEnabled(True)
-        search_action = QAction(svg_icon("search", PALETTE["text_muted"], 15), "", self.search_input)
-        self.search_input.addAction(search_action, QLineEdit.ActionPosition.LeadingPosition)
-        self.search_input.textChanged.connect(lambda _: self._search_timer.start())
-        bar_row.addWidget(self.search_input, 3)
-
-        self.genre_toggle_btn = QPushButton("Genres")
+        self.genre_toggle_btn = QPushButton("All Genres")
+        self.genre_toggle_btn.setObjectName("SoftButton")
         self.genre_toggle_btn.setCheckable(True)
-        self.genre_toggle_btn.setIcon(svg_icon("sliders", PALETTE["text"], 14))
         self.genre_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.genre_toggle_btn.clicked.connect(self._toggle_genres_panel)
-        bar_row.addWidget(self.genre_toggle_btn)
+        strip.addWidget(self.genre_toggle_btn)
 
-        # Unified intuitive Sort presets (replaces 2 separate Sort + Asc/Desc dropdowns)
+        strip.addStretch(1)
+
         self.sort_combo = QComboBox()
         for label, payload in (
-            ("Top Counsel", ("counsel_score", "desc")),
+            ("Top Picks", ("counsel_score", "desc")),
             ("Highest Rated", ("rating", "desc")),
             ("Most Popular", ("votes", "desc")),
-            ("Newest First", ("year", "desc")),
-            ("Oldest Classics", ("year", "asc")),
-            ("Shortest First", ("runtime", "asc")),
+            ("Newest", ("year", "desc")),
+            ("Classics", ("year", "asc")),
+            ("Shortest", ("runtime", "asc")),
             ("Title (A-Z)", ("title", "asc")),
         ):
             self.sort_combo.addItem(label, payload)
-        self.sort_combo.setToolTip(
-            "Top Counsel uses IMDb's weighted rating to balance quality with vote count."
-        )
+        self.sort_combo.setToolTip("Top Picks balances IMDb rating with vote count.")
         self.sort_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
-        bar_row.addWidget(self.sort_combo, 1)
+        strip.addWidget(self.sort_combo)
 
-        self.min_rating_combo = QComboBox()
-        for label, val in (
-            ("Any Rating", 0.0),
-            ("6.5+ Rated", 6.5),
-            ("7.0+ Rated", 7.0),
-            ("7.5+ Rated", 7.5),
-            ("8.0+ Rated", 8.0),
-            ("8.5+ Rated", 8.5),
-        ):
-            self.min_rating_combo.addItem(label, val)
-        self.min_rating_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
-        bar_row.addWidget(self.min_rating_combo, 1)
+        self.filters_toggle_btn = QPushButton("Filters")
+        self.filters_toggle_btn.setObjectName("SoftButton")
+        self.filters_toggle_btn.setCheckable(True)
+        self.filters_toggle_btn.setIcon(svg_icon("sliders", PALETTE["text_secondary"], 14))
+        self.filters_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.filters_toggle_btn.clicked.connect(self._toggle_filters_panel)
+        strip.addWidget(self.filters_toggle_btn)
 
-        self.max_runtime_combo = QComboBox()
-        for label, mins in (
-            ("Any Length", 0),
-            ("Under 90m", 90),
-            ("Under 2h", 120),
-            ("Under 2h 30m", 150),
-            ("Under 3h", 180),
-        ):
-            self.max_runtime_combo.addItem(label, mins)
-        self.max_runtime_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
-        bar_row.addWidget(self.max_runtime_combo, 1)
+        self.surprise_btn = QPushButton("Surprise")
+        self.surprise_btn.setObjectName("PrimaryButton")
+        self.surprise_btn.setIcon(svg_icon("shuffle", "#121418", 14))
+        self.surprise_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.surprise_btn.clicked.connect(self._on_surprise_me)
+        strip.addWidget(self.surprise_btn)
 
-        self.reset_btn = QPushButton()
-        self.reset_btn.setObjectName("GhostButton")
-        self.reset_btn.setFixedSize(34, 34)
-        self.reset_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
-        self.reset_btn.setToolTip("Reset all filters")
-        self.reset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.reset_btn.clicked.connect(self._reset_discover_filters)
-        self.reset_btn.setVisible(False)
-        bar_row.addWidget(self.reset_btn)
-        layout.addLayout(bar_row)
+        self.view_toggle_btn = QPushButton()
+        self.view_toggle_btn.setObjectName("IconButton")
+        self.view_toggle_btn.setFixedSize(34, 34)
+        self.view_toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.view_toggle_btn.clicked.connect(self._toggle_view_mode)
+        self._refresh_view_toggle_icon()
+        strip.addWidget(self.view_toggle_btn)
+        layout.addLayout(strip)
 
-        # Active Genre Chips strip (only visible when genres are chosen)
+        # Active extra-genre / filter summary chips (hidden when clean default)
         self.active_chips_host = QWidget()
         self.active_chips_host.setVisible(False)
         self.active_chips_row = QHBoxLayout(self.active_chips_host)
@@ -471,14 +418,14 @@ class FilmCounselWindow(QMainWindow):
         self.active_chips_row.setSpacing(6)
         layout.addWidget(self.active_chips_host)
 
-        # Smoothly Collapsible Genre Drawer (collapsed by default)
+        # Collapsible All-26-Genres Drawer
         self.genre_drawer = CollapsiblePanel(duration_ms=200)
         gd_layout = QVBoxLayout(self.genre_drawer)
-        gd_layout.setContentsMargins(14, 10, 14, 12)
-        gd_layout.setSpacing(6)
+        gd_layout.setContentsMargins(16, 12, 16, 14)
+        gd_layout.setSpacing(8)
 
         gd_head = QHBoxLayout()
-        gd_lbl = QLabel("FILTER BY GENRE")
+        gd_lbl = QLabel("ALL 26 GENRES")
         gd_lbl.setObjectName("SectionHeading")
         gd_head.addWidget(gd_lbl)
         gd_head.addStretch(1)
@@ -494,59 +441,143 @@ class FilmCounselWindow(QMainWindow):
         gd_layout.addWidget(self.genre_bar)
         layout.addWidget(self.genre_drawer)
 
-        # Scrollable poster grid / list
+        # Collapsible Secondary Filters Drawer (Min Rating + Max Length + Reset)
+        self.filters_drawer = CollapsiblePanel(duration_ms=190)
+        fd_layout = QHBoxLayout(self.filters_drawer)
+        fd_layout.setContentsMargins(16, 12, 16, 12)
+        fd_layout.setSpacing(12)
+
+        r_lbl = QLabel("Minimum Rating:")
+        r_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
+        fd_layout.addWidget(r_lbl)
+
+        self.min_rating_combo = QComboBox()
+        for label, val in (
+            ("Any Rating", 0.0),
+            ("6.5+ Rated", 6.5),
+            ("7.0+ Rated", 7.0),
+            ("7.5+ Rated", 7.5),
+            ("8.0+ Rated", 8.0),
+            ("8.5+ Rated", 8.5),
+        ):
+            self.min_rating_combo.addItem(label, val)
+        self.min_rating_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
+        fd_layout.addWidget(self.min_rating_combo)
+
+        fd_layout.addSpacing(8)
+        l_lbl = QLabel("Maximum Length:")
+        l_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
+        fd_layout.addWidget(l_lbl)
+
+        self.max_runtime_combo = QComboBox()
+        for label, mins in (
+            ("Any Length", 0),
+            ("Under 90 min", 90),
+            ("Under 2 hours", 120),
+            ("Under 2h 30m", 150),
+            ("Under 3 hours", 180),
+        ):
+            self.max_runtime_combo.addItem(label, mins)
+        self.max_runtime_combo.currentIndexChanged.connect(lambda _: self._on_discover_filter_changed())
+        fd_layout.addWidget(self.max_runtime_combo)
+
+        fd_layout.addStretch(1)
+
+        reset_btn = QPushButton("Reset Filters")
+        reset_btn.setObjectName("SoftButton")
+        reset_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
+        reset_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        reset_btn.clicked.connect(self._reset_discover_filters)
+        fd_layout.addWidget(reset_btn)
+        layout.addWidget(self.filters_drawer)
+
+        # Full-Width Scrollable Poster Canvas
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.discover_grid_host = QWidget()
         self.discover_grid = QGridLayout(self.discover_grid_host)
-        self.discover_grid.setContentsMargins(0, 2, 8, 16)
-        self.discover_grid.setHorizontalSpacing(12)
-        self.discover_grid.setVerticalSpacing(12)
+        self.discover_grid.setContentsMargins(0, 6, 8, 28)
+        self.discover_grid.setHorizontalSpacing(18)
+        self.discover_grid.setVerticalSpacing(22)
         scroll.setWidget(self.discover_grid_host)
         layout.addWidget(scroll, 1)
 
         return page
 
-    def _set_view_mode(self, mode: str) -> None:
-        self._view_mode = mode
-        self.settings.view_mode = mode
+    def _toggle_view_mode(self) -> None:
+        self._view_mode = "list" if self._view_mode == "grid" else "grid"
+        self.settings.view_mode = self._view_mode
         self.settings.save(self.data_dir)
-        self.grid_view_btn.setChecked(mode == "grid")
-        self.list_view_btn.setChecked(mode == "list")
-        self._refresh_view_toggle_icons()
+        self._refresh_view_toggle_icon()
         self.refresh_discover(log_session=False)
 
-    def _refresh_view_toggle_icons(self) -> None:
-        self.grid_view_btn.setIcon(
-            svg_icon("grid", PALETTE["gold"] if self._view_mode == "grid" else PALETTE["text_secondary"], 15)
-        )
-        self.list_view_btn.setIcon(
-            svg_icon("list", PALETTE["gold"] if self._view_mode == "list" else PALETTE["text_secondary"], 15)
-        )
+    def _refresh_view_toggle_icon(self) -> None:
+        if self._view_mode == "grid":
+            self.view_toggle_btn.setIcon(svg_icon("list", PALETTE["text_secondary"], 16))
+            self.view_toggle_btn.setToolTip("Switch to List View")
+        else:
+            self.view_toggle_btn.setIcon(svg_icon("grid", PALETTE["text_secondary"], 16))
+            self.view_toggle_btn.setToolTip("Switch to Poster Grid")
 
     def _toggle_genres_panel(self) -> None:
         expanded = not self.genre_drawer.is_expanded()
+        if expanded and self.filters_drawer.is_expanded():
+            self.filters_drawer.set_expanded(False, animate=True)
+            self.filters_toggle_btn.setChecked(False)
         self.genre_drawer.set_expanded(expanded, animate=True)
         self.genre_toggle_btn.setChecked(expanded)
 
+    def _toggle_filters_panel(self) -> None:
+        expanded = not self.filters_drawer.is_expanded()
+        if expanded and self.genre_drawer.is_expanded():
+            self.genre_drawer.set_expanded(False, animate=True)
+            self.genre_toggle_btn.setChecked(False)
+        self.filters_drawer.set_expanded(expanded, animate=True)
+        self.filters_toggle_btn.setChecked(expanded)
+
+    def _clear_genres_quick(self) -> None:
+        self.genre_bar.clear_selection()
+
+    def _toggle_quick_genre(self, genre: str) -> None:
+        current = list(self.genre_bar.selected_genres())
+        if genre in current:
+            current.remove(genre)
+        else:
+            current.append(genre)
+        self.genre_bar.set_selected_genres(tuple(current))
+
     def _on_genres_changed(self) -> None:
         selected = self.genre_bar.selected_genres()
-        if selected:
-            self.genre_toggle_btn.setText(f"Genres ({len(selected)})")
-            self.genre_toggle_btn.setIcon(svg_icon("sliders", PALETTE["gold"], 14))
+        sel_set = set(selected)
+
+        # Sync quick-genre pills cleanly
+        self._quick_genre_btns["__all__"].setChecked(len(selected) == 0)
+        for g in _QUICK_GENRES:
+            self._quick_genre_btns[g].setChecked(g in sel_set)
+
+        extra = [g for g in selected if g not in _QUICK_GENRES]
+        if extra:
+            self.genre_toggle_btn.setText(f"Genres (+{len(extra)})")
         else:
-            self.genre_toggle_btn.setText("Genres")
-            self.genre_toggle_btn.setIcon(svg_icon("sliders", PALETTE["text"], 14))
-        self._rebuild_active_genre_chips(selected)
+            self.genre_toggle_btn.setText("All Genres")
+
+        self._rebuild_active_chips()
         self._on_discover_filter_changed()
 
-    def _rebuild_active_genre_chips(self, selected: tuple[str, ...]) -> None:
+    def _rebuild_active_chips(self) -> None:
         self._clear_layout(self.active_chips_row)
-        self.active_chips_host.setVisible(bool(selected))
-        if not selected:
+        selected = self.genre_bar.selected_genres()
+        min_r = float(self.min_rating_combo.currentData() or 0.0)
+        max_rt = int(self.max_runtime_combo.currentData() or 0)
+        extra_genres = [g for g in selected if g not in _QUICK_GENRES]
+
+        has_chips = bool(extra_genres or min_r > 0 or max_rt > 0)
+        self.active_chips_host.setVisible(has_chips)
+        if not has_chips:
             return
-        for genre in selected:
+
+        for genre in extra_genres:
             chip = QPushButton(genre)
             chip.setObjectName("GenrePill")
             chip.setChecked(True)
@@ -555,14 +586,37 @@ class FilmCounselWindow(QMainWindow):
             chip.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             chip.clicked.connect(lambda _=False, g=genre: self._remove_genre(g))
             self.active_chips_row.addWidget(chip)
+
+        if min_r > 0:
+            chip = QPushButton(self.min_rating_combo.currentText())
+            chip.setObjectName("GenrePill")
+            chip.setChecked(True)
+            chip.setIcon(svg_icon("x", PALETTE["gold"], 11))
+            chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            chip.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            chip.clicked.connect(lambda: self.min_rating_combo.setCurrentIndex(0))
+            self.active_chips_row.addWidget(chip)
+
+        if max_rt > 0:
+            chip = QPushButton(self.max_runtime_combo.currentText())
+            chip.setObjectName("GenrePill")
+            chip.setChecked(True)
+            chip.setIcon(svg_icon("x", PALETTE["gold"], 11))
+            chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            chip.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            chip.clicked.connect(lambda: self.max_runtime_combo.setCurrentIndex(0))
+            self.active_chips_row.addWidget(chip)
+
         self.active_chips_row.addStretch(1)
 
     def _remove_genre(self, genre: str) -> None:
-        remaining = tuple(g for g in self.genre_bar.selected_genres() if g != genre)
-        self.genre_bar.set_selected_genres(remaining)
+        self.genre_bar.set_selected_genres(
+            tuple(g for g in self.genre_bar.selected_genres() if g != genre)
+        )
 
     def _on_discover_filter_changed(self) -> None:
-        self._discover_limit = 24
+        self._discover_limit = 30
+        self._rebuild_active_chips()
         self.refresh_discover(log_session=False)
 
     def _reset_discover_filters(self) -> None:
@@ -578,19 +632,21 @@ class FilmCounselWindow(QMainWindow):
         self.sort_combo.blockSignals(True)
         self.sort_combo.setCurrentIndex(0)
         self.sort_combo.blockSignals(False)
-        self._discover_limit = 24
+        self._discover_limit = 30
         self.genre_bar.clear_selection()
+        self._rebuild_active_chips()
         self.refresh_discover()
+        self.toast.show_message("Filters reset")
 
     def _on_surprise_me(self) -> None:
         genre = self.engine.surprise_genre()
-        self._discover_limit = 24
+        self._discover_limit = 30
         self.genre_bar.set_selected_genres((genre,))
         self._log_current_discover_session()
-        self.toast.show_message(f"Surprise pick: exploring {genre}")
+        self.toast.show_message(f"Exploring {genre}")
 
     def _load_more_discover(self) -> None:
-        self._discover_limit += 24
+        self._discover_limit += 30
         self.refresh_discover(log_session=False)
 
     def refresh_discover(self, log_session: bool = False) -> None:
@@ -600,9 +656,6 @@ class FilmCounselWindow(QMainWindow):
         genres = self.genre_bar.selected_genres()
         search_text = self.search_input.text().strip()
 
-        has_filters = bool(search_text or genres or min_r > 0 or max_rt > 0 or self.sort_combo.currentIndex() > 0)
-        self.reset_btn.setVisible(has_filters)
-
         query = FilterQuery(
             search=search_text,
             genres=genres,
@@ -611,16 +664,13 @@ class FilmCounselWindow(QMainWindow):
             max_runtime=max_rt if max_rt > 0 else None,
             sort_by=str(sort_by),
             order=str(order),
-            limit=self._discover_limit + 1,  # fetch +1 to detect if more results exist
+            limit=self._discover_limit + 1,
         )
         fetched = self.db.query_films(query)
         has_more = len(fetched) > self._discover_limit
         films = fetched[: self._discover_limit]
         self._last_discover_films = films
 
-        genre_desc = ", ".join(genres) if genres else "All Genres"
-        suffix = "+" if has_more else ""
-        self.discover_summary_lbl.setText(f"{len(films)}{suffix} shown  /  {genre_desc}")
         self._populate_film_grid(
             self.discover_grid,
             films,
@@ -630,7 +680,7 @@ class FilmCounselWindow(QMainWindow):
         )
         if log_session and films:
             self.db.log_history(
-                query_summary=search_text or genre_desc,
+                query_summary=search_text or (", ".join(genres) if genres else "All Genres"),
                 genres=genres,
                 sort_by=str(sort_by),
                 order=str(order),
@@ -650,113 +700,91 @@ class FilmCounselWindow(QMainWindow):
             order=str(order),
             films=self._last_discover_films,
         )
-        self.refresh_history()
-
-    def _on_export_discover_json(self) -> None:
-        if not self._last_discover_films:
-            return
-        out, _ = QFileDialog.getSaveFileName(
-            self, "Export Discovery Results", "film_counsel_results.json", "JSON Files (*.json)"
-        )
-        if out:
-            export_films_json(self._last_discover_films, Path(out))
-            QMessageBox.information(
-                self, "Export Complete", f"Exported {len(self._last_discover_films)} films to:\n{out}"
-            )
 
     # ------------------------------------------------------------------
-    # Page 1: Counsel Picks (Gated by Real Taste Profile / Library Signal)
+    # Page 1: For You (Taste-Calibrated Personal Recommendations)
     # ------------------------------------------------------------------
     def _build_counsel_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(32, 20, 32, 0)
+        layout.setSpacing(14)
 
-        header = QHBoxLayout()
-        header.setSpacing(8)
-        h_col = QVBoxLayout()
-        h_col.setSpacing(2)
-        title = QLabel("Counsel Picks")
-        title.setObjectName("PageTitle")
-        self.counsel_tagline = QLabel(
-            "Personalized recommendations unlocked once Film Counsel learns your taste."
-        )
-        self.counsel_tagline.setWordWrap(True)
-        self.counsel_tagline.setObjectName("PageSubtitle")
-        h_col.addWidget(title)
-        h_col.addWidget(self.counsel_tagline)
-        header.addLayout(h_col, 1)
-
-        self.edit_taste_btn = QPushButton("Edit Taste")
-        self.edit_taste_btn.setIcon(svg_icon("sliders", PALETTE["text"], 14))
-        self.edit_taste_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.edit_taste_btn.clicked.connect(self._toggle_edit_taste)
-        header.addWidget(self.edit_taste_btn)
-
-        self.counsel_genre_combo = QComboBox()
-        self.counsel_genre_combo.addItem("Any Genre", "")
-        for g in ALL_GENRES:
-            self.counsel_genre_combo.addItem(g, g)
-        self.counsel_genre_combo.currentIndexChanged.connect(lambda _: self.refresh_counsel())
-        header.addWidget(self.counsel_genre_combo)
-
-        self.fresh_picks_btn = QPushButton("Fresh Picks")
-        self.fresh_picks_btn.setObjectName("PrimaryButton")
-        self.fresh_picks_btn.setIcon(svg_icon("shuffle", "#101217", 14))
-        self.fresh_picks_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.fresh_picks_btn.clicked.connect(lambda: self.refresh_counsel(shuffle=True))
-        header.addWidget(self.fresh_picks_btn)
-        layout.addLayout(header)
-
-        # Internal 2-state stack: 0 = Taste Calibration Gate, 1 = Unlocked Counsel Recommendations
-        self.counsel_stack = AnimatedStackedWidget(duration_ms=190)
+        self.counsel_stack = AnimatedStackedWidget(duration_ms=180)
         layout.addWidget(self.counsel_stack, 1)
 
-        # State 0: Interactive Taste Calibration Interview
+        # State 0: Centered Taste Calibration Onboarding
         self.calibration_view = TasteCalibrationWidget()
         self.calibration_view.profile_saved.connect(self._on_taste_profile_saved)
         self.calibration_view.browse_discover_requested.connect(lambda: self._switch_page(0))
         self.counsel_stack.addWidget(self.calibration_view)
 
-        # State 1: Unlocked Recommendations View
+        # State 1: Unlocked Full-Width For You Gallery
         unlocked = QWidget()
         u_layout = QVBoxLayout(unlocked)
         u_layout.setContentsMargins(0, 0, 0, 0)
-        u_layout.setSpacing(12)
+        u_layout.setSpacing(14)
 
-        # Taste signal summary pill bar
-        self.taste_summary_lbl = QLabel("")
-        self.taste_summary_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['gold']}; background: {PALETTE['gold_soft']}; "
-            f"border: 1px solid rgba(212, 163, 89, 0.35); border-radius: 8px; padding: 7px 12px;"
-        )
-        u_layout.addWidget(self.taste_summary_lbl)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        h_col = QVBoxLayout()
+        h_col.setSpacing(3)
+        self.counsel_title = QLabel("For You")
+        self.counsel_title.setObjectName("PageTitle")
+        self.counsel_tagline = QLabel("")
+        self.counsel_tagline.setObjectName("PageSubtitle")
+        h_col.addWidget(self.counsel_title)
+        h_col.addWidget(self.counsel_tagline)
+        top.addLayout(h_col, 1)
 
-        preset_grid = QGridLayout()
-        preset_grid.setSpacing(8)
+        self.edit_taste_btn = QPushButton("Edit Taste")
+        self.edit_taste_btn.setObjectName("SoftButton")
+        self.edit_taste_btn.setIcon(svg_icon("sliders", PALETTE["text_secondary"], 14))
+        self.edit_taste_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.edit_taste_btn.clicked.connect(self._toggle_edit_taste)
+        top.addWidget(self.edit_taste_btn)
+
+        self.fresh_picks_btn = QPushButton("Refresh Picks")
+        self.fresh_picks_btn.setObjectName("PrimaryButton")
+        self.fresh_picks_btn.setIcon(svg_icon("shuffle", "#121418", 14))
+        self.fresh_picks_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.fresh_picks_btn.clicked.connect(lambda: self.refresh_counsel(shuffle=True))
+        top.addWidget(self.fresh_picks_btn)
+        u_layout.addLayout(top)
+
+        # Single serene mood pill strip
+        mood_row = QHBoxLayout()
+        mood_row.setSpacing(7)
         self._preset_group = QButtonGroup(self)
         self._preset_group.setExclusive(True)
         for idx, preset in enumerate(COUNSEL_PRESETS):
             btn = QPushButton(preset.name)
-            btn.setObjectName("ChoiceTile")
+            btn.setObjectName("GenrePill")
             btn.setCheckable(True)
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             if idx == 0:
                 btn.setChecked(True)
             btn.clicked.connect(lambda _=False, key=preset.key: self._select_preset(key))
             self._preset_group.addButton(btn)
-            preset_grid.addWidget(btn, idx // 3, idx % 3)
-        u_layout.addLayout(preset_grid)
+            mood_row.addWidget(btn)
+        mood_row.addStretch(1)
+
+        self.counsel_genre_combo = QComboBox()
+        self.counsel_genre_combo.addItem("Any Genre", "")
+        for g in ALL_GENRES:
+            self.counsel_genre_combo.addItem(g, g)
+        self.counsel_genre_combo.currentIndexChanged.connect(lambda _: self.refresh_counsel())
+        mood_row.addWidget(self.counsel_genre_combo)
+        u_layout.addLayout(mood_row)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.counsel_grid_host = QWidget()
         self.counsel_grid = QGridLayout(self.counsel_grid_host)
-        self.counsel_grid.setContentsMargins(0, 2, 8, 16)
-        self.counsel_grid.setHorizontalSpacing(12)
-        self.counsel_grid.setVerticalSpacing(12)
+        self.counsel_grid.setContentsMargins(0, 6, 8, 28)
+        self.counsel_grid.setHorizontalSpacing(18)
+        self.counsel_grid.setVerticalSpacing(22)
         scroll.setWidget(self.counsel_grid_host)
         u_layout.addWidget(scroll, 1)
 
@@ -774,7 +802,7 @@ class FilmCounselWindow(QMainWindow):
         self._editing_taste = False
         self._similar_mode_film = None
         self.refresh_counsel(shuffle=False)
-        self.toast.show_message("Taste profile saved — Counsel unlocked")
+        self.toast.show_message("Taste saved — For You unlocked")
 
     def _select_preset(self, preset_key: str) -> None:
         self._current_preset_key = preset_key
@@ -786,22 +814,15 @@ class FilmCounselWindow(QMainWindow):
         status = self.engine.calibration_status(profile)
         is_ready = bool(status["ready"])
 
-        # Similar-film requests always work because the user chose an explicit seed film
         if self._similar_mode_film is not None:
             seed = self._similar_mode_film
-            similar = self.engine.find_similar(seed, count=9)
+            similar = self.engine.find_similar(seed, count=15)
             self.counsel_stack.setCurrentIndexAnimated(1)
-            self.counsel_tagline.setText(f"Films closely related to \"{seed.title}\" ({seed.year or 'N/A'}).")
-            self.taste_summary_lbl.setText(
-                f"Similarity Match: Showing {len(similar)} films sharing genres, tone, or direction with {seed.title}."
-            )
-            self.edit_taste_btn.setVisible(is_ready)
-            self.counsel_genre_combo.setVisible(True)
-            self.fresh_picks_btn.setVisible(True)
+            self.counsel_title.setText(f"Similar to {seed.title}")
+            self.counsel_tagline.setText("Movies sharing genre, era, or direction.")
             self._populate_film_grid(self.counsel_grid, similar, show_reason=True, use_poster_grid=True)
             return
 
-        # Gate recommendations until user calibrates Taste Profile OR saves >= 3 films
         if not is_ready or self._editing_taste:
             self.calibration_view.load_state(
                 profile,
@@ -809,39 +830,28 @@ class FilmCounselWindow(QMainWindow):
                 required=int(status["required_library"]),
             )
             self.counsel_stack.setCurrentIndexAnimated(0)
-            self.counsel_tagline.setText(
-                "Tell Film Counsel what you enjoy — or save 3 films to your Watchlist — to unlock tailored picks."
-            )
-            self.edit_taste_btn.setText("Back to Picks" if self._editing_taste and is_ready else "Edit Taste")
-            self.edit_taste_btn.setVisible(self._editing_taste and is_ready)
-            self.counsel_genre_combo.setVisible(False)
-            self.fresh_picks_btn.setVisible(False)
             return
 
-        # Calibrated & Unlocked
         self.counsel_stack.setCurrentIndexAnimated(1)
-        self.edit_taste_btn.setText("Edit Taste")
-        self.edit_taste_btn.setVisible(True)
-        self.counsel_genre_combo.setVisible(True)
-        self.fresh_picks_btn.setVisible(True)
-
         preset = next((p for p in COUNSEL_PRESETS if p.key == self._current_preset_key), COUNSEL_PRESETS[0])
-        self.counsel_tagline.setText(preset.tagline)
+        self.counsel_title.setText(preset.name)
 
         signals: list[str] = []
         lib_n = int(status["library_count"])
         if lib_n:
-            signals.append(f"{lib_n} film{'s' if lib_n != 1 else ''} in your library")
+            signals.append(f"{lib_n} saved")
         if profile.completed and profile.favorite_genres:
-            signals.append(f"Taste Profile ({', '.join(profile.favorite_genres[:4])})")
-        self.taste_summary_lbl.setText("Calibrated from " + " and ".join(signals))
+            signals.append(", ".join(profile.favorite_genres[:4]))
+        self.counsel_tagline.setText(
+            f"{preset.tagline}  ·  Tuned to {' + '.join(signals)}" if signals else preset.tagline
+        )
 
         selected_genre = str(self.counsel_genre_combo.currentData() or "")
         genres = (selected_genre,) if selected_genre else ()
         picks = self.engine.recommend(
             preset_key=self._current_preset_key,
             genres=genres,
-            count=9,
+            count=15,
             shuffle_variety=shuffle,
             taste_profile=profile,
             require_calibration=True,
@@ -855,19 +865,19 @@ class FilmCounselWindow(QMainWindow):
         for i, btn in enumerate(self._nav_buttons):
             active = i == 1
             btn.setProperty("active", active)
-            btn.setIcon(svg_icon(self._nav_specs[i][1], PALETTE["gold"] if active else PALETTE["text_secondary"], 16))
+            btn.setIcon(svg_icon(self._nav_specs[i][1], PALETTE["gold"] if active else PALETTE["text_secondary"], 15))
             btn.style().unpolish(btn)
             btn.style().polish(btn)
         self.refresh_counsel()
 
     # ------------------------------------------------------------------
-    # Page 2: Watchlist
+    # Page 2: Watchlist & History (Unified Personal Library)
     # ------------------------------------------------------------------
     def _build_watchlist_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(32, 22, 32, 0)
+        layout.setSpacing(14)
 
         header = QHBoxLayout()
         header.setSpacing(8)
@@ -875,46 +885,56 @@ class FilmCounselWindow(QMainWindow):
         h_col.setSpacing(2)
         title = QLabel("Watchlist")
         title.setObjectName("PageTitle")
-        self.watchlist_sub = QLabel(
-            "Save films to watch, rate completed viewings, and teach Counsel your taste."
-        )
+        self.watchlist_sub = QLabel("")
         self.watchlist_sub.setObjectName("PageSubtitle")
         h_col.addWidget(title)
         h_col.addWidget(self.watchlist_sub)
         header.addLayout(h_col, 1)
 
         import_btn = QPushButton("Import .txt")
-        import_btn.setIcon(svg_icon("upload", PALETTE["text"], 14))
+        import_btn.setObjectName("SoftButton")
+        import_btn.setIcon(svg_icon("upload", PALETTE["text_secondary"], 14))
         import_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         import_btn.clicked.connect(self._on_import_legacy_watchlist)
         header.addWidget(import_btn)
 
-        md_btn = QPushButton("Markdown")
-        md_btn.setIcon(svg_icon("download", PALETTE["text"], 14))
+        md_btn = QPushButton("Export Markdown")
+        md_btn.setObjectName("SoftButton")
+        md_btn.setIcon(svg_icon("download", PALETTE["text_secondary"], 14))
         md_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         md_btn.clicked.connect(lambda: self._on_export_watchlist("md"))
         header.addWidget(md_btn)
 
-        csv_btn = QPushButton("CSV")
-        csv_btn.setIcon(svg_icon("download", PALETTE["text"], 14))
+        csv_btn = QPushButton("Export CSV")
+        csv_btn.setObjectName("SoftButton")
+        csv_btn.setIcon(svg_icon("download", PALETTE["text_secondary"], 14))
         csv_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         csv_btn.clicked.connect(lambda: self._on_export_watchlist("csv"))
         header.addWidget(csv_btn)
         layout.addLayout(header)
 
+        # Clean Library Tabs (To Watch / Watched / History)
         tab_row = QHBoxLayout()
-        tab_row.setSpacing(8)
+        tab_row.setSpacing(7)
         self._wl_tabs: dict[str, QPushButton] = {}
-        for key, label in (("all", "All Saved"), ("to_watch", "To Watch"), ("watched", "Watched")):
+        for key, label in (("to_watch", "To Watch"), ("watched", "Watched"), ("history", "Recent History")):
             btn = QPushButton(label)
             btn.setObjectName("GenrePill")
             btn.setCheckable(True)
-            btn.setChecked(key == "all")
+            btn.setChecked(key == "to_watch")
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            btn.clicked.connect(lambda _=False, k=key: self._set_watchlist_filter(k))
+            btn.clicked.connect(lambda _=False, k=key: self._set_watchlist_tab(k))
             self._wl_tabs[key] = btn
             tab_row.addWidget(btn)
         tab_row.addStretch(1)
+
+        self.clear_history_btn = QPushButton("Clear History")
+        self.clear_history_btn.setObjectName("DangerButton")
+        self.clear_history_btn.setIcon(svg_icon("trash", PALETTE["crimson"], 13))
+        self.clear_history_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.clear_history_btn.clicked.connect(self._on_clear_history)
+        self.clear_history_btn.setVisible(False)
+        tab_row.addWidget(self.clear_history_btn)
         layout.addLayout(tab_row)
 
         scroll = QScrollArea()
@@ -922,44 +942,105 @@ class FilmCounselWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.watchlist_host = QWidget()
         self.watchlist_grid = QGridLayout(self.watchlist_host)
-        self.watchlist_grid.setContentsMargins(0, 2, 8, 16)
-        self.watchlist_grid.setHorizontalSpacing(12)
-        self.watchlist_grid.setVerticalSpacing(10)
+        self.watchlist_grid.setContentsMargins(0, 4, 8, 28)
+        self.watchlist_grid.setHorizontalSpacing(18)
+        self.watchlist_grid.setVerticalSpacing(6)
         scroll.setWidget(self.watchlist_host)
         layout.addWidget(scroll, 1)
 
         return page
 
-    def _set_watchlist_filter(self, key: str) -> None:
-        self._watchlist_filter = key
+    def _set_watchlist_tab(self, key: str) -> None:
+        self._watchlist_tab = key
         for k, btn in self._wl_tabs.items():
             btn.setChecked(k == key)
+        self.clear_history_btn.setVisible(key == "history")
         self.refresh_watchlist()
 
     def refresh_watchlist(self) -> None:
-        status = None if self._watchlist_filter == "all" else self._watchlist_filter
-        entries = self.db.get_watchlist(status=status)
-        self.watchlist_sub.setText(
-            f"{len(entries)} film{'s' if len(entries) != 1 else ''} in this view  /  "
-            "Your library directly sharpens Counsel Picks."
-        )
+        if self._watchlist_tab == "history":
+            self._render_history_in_watchlist()
+            return
+
+        entries = self.db.get_watchlist(status=self._watchlist_tab)
+        label = "watched" if self._watchlist_tab == "watched" else "queued to watch"
+        self.watchlist_sub.setText(f"{len(entries)} movie{'s' if len(entries) != 1 else ''} {label}.")
+
         films: list[Film] = []
         for entry in entries:
             f = entry.film
             if entry.user_rating:
-                f.match_reason = f"Rated {entry.user_rating}/5 by you"
+                f.match_reason = f"Your rating: {entry.user_rating}/5"
             elif entry.notes:
-                f.match_reason = entry.notes[:72]
+                f.match_reason = entry.notes[:84]
             else:
-                f.match_reason = "Watched" if entry.status == "watched" else "Queued to watch"
+                f.match_reason = ""
             films.append(f)
+
+        empty_msg = (
+            "No watched movies yet. Click any movie and mark it Watched to rate it."
+            if self._watchlist_tab == "watched"
+            else "Your Watchlist is empty. Click the bookmark on any poster in Discover to save it."
+        )
         self._populate_film_grid(
             self.watchlist_grid,
             films,
             show_reason=True,
             use_poster_grid=False,
-            empty_message="Your watchlist is empty. Save 3 films from Discover to unlock personalized Counsel Picks.",
+            empty_message=empty_msg,
         )
+
+    def _render_history_in_watchlist(self) -> None:
+        self._clear_layout(self.watchlist_grid)
+        self._prune_dead_card_refs()
+        entries = self.db.get_history(limit=40)
+        self.watchlist_sub.setText(f"{len(entries)} recent discovery session{'s' if len(entries) != 1 else ''}.")
+        if not entries:
+            lbl = QLabel("No recent sessions yet. Use Surprise in Discover to explore.")
+            lbl.setStyleSheet(f"color: {PALETTE['text_muted']}; padding: 48px; background: transparent;")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.watchlist_grid.addWidget(lbl, 0, 0)
+            return
+
+        for idx, entry in enumerate(entries):
+            box = QFrame()
+            box.setObjectName("PanelBox")
+            row = QHBoxLayout(box)
+            row.setContentsMargins(16, 13, 16, 13)
+
+            left = QVBoxLayout()
+            left.setSpacing(3)
+            head = QLabel(entry.query_summary)
+            head.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {PALETTE['text']}; background: transparent;")
+            meta = QLabel(f"{entry.created_at} UTC  ·  {entry.result_count} movies")
+            meta.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;")
+            left.addWidget(head)
+            left.addWidget(meta)
+            if entry.top_titles:
+                tops = QLabel(", ".join(entry.top_titles))
+                tops.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;")
+                left.addWidget(tops)
+            row.addLayout(left, 1)
+
+            reopen = QPushButton("Reopen")
+            reopen.setObjectName("SoftButton")
+            reopen.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 13))
+            reopen.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            reopen.clicked.connect(lambda _=False, e=entry: self._reopen_history(e))
+            row.addWidget(reopen)
+            self.watchlist_grid.addWidget(box, idx, 0)
+
+        self.watchlist_grid.setRowStretch(len(entries), 1)
+
+    def _reopen_history(self, entry) -> None:
+        self._switch_page(0)
+        self.genre_bar.set_selected_genres(entry.genres)
+        self.refresh_discover()
+
+    def _on_clear_history(self) -> None:
+        self.db.clear_history()
+        self.refresh_watchlist()
+        self.toast.show_message("History cleared")
 
     def _on_import_legacy_watchlist(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -990,177 +1071,73 @@ class FilmCounselWindow(QMainWindow):
                 self.toast.show_message("Exported watchlist to CSV")
 
     # ------------------------------------------------------------------
-    # Page 3: History
+    # Page 3: Settings (Centered, Minimal, Zero Clutter)
     # ------------------------------------------------------------------
-    def _build_history_page(self) -> QWidget:
+    def _build_settings_page(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 14)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
 
-        header = QHBoxLayout()
-        h_col = QVBoxLayout()
-        h_col.setSpacing(2)
-        title = QLabel("Session History")
-        title.setObjectName("PageTitle")
-        sub = QLabel("Reopen past discovery sessions stored cleanly in SQLite.")
-        sub.setObjectName("PageSubtitle")
-        h_col.addWidget(title)
-        h_col.addWidget(sub)
-        header.addLayout(h_col, 1)
-
-        clear_btn = QPushButton("Clear History")
-        clear_btn.setObjectName("DangerButton")
-        clear_btn.setIcon(svg_icon("trash", PALETTE["crimson"], 14))
-        clear_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        clear_btn.clicked.connect(self._on_clear_history)
-        header.addWidget(clear_btn)
-        layout.addLayout(header)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        self.history_host = QWidget()
-        self.history_list = QVBoxLayout(self.history_host)
-        self.history_list.setContentsMargins(0, 2, 8, 16)
-        self.history_list.setSpacing(8)
-        scroll.setWidget(self.history_host)
-        layout.addWidget(scroll, 1)
-
-        return page
-
-    def refresh_history(self) -> None:
-        self._clear_layout(self.history_list)
-        entries = self.db.get_history(limit=50)
-        if not entries:
-            lbl = QLabel("No saved discovery sessions yet. Click 'Save to History' or 'Surprise Me' in Discover.")
-            lbl.setStyleSheet(f"color: {PALETTE['text_muted']}; padding: 36px; background: transparent;")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            self.history_list.addWidget(lbl)
-            self.history_list.addStretch(1)
-            return
-
-        for entry in entries:
-            box = QFrame()
-            box.setObjectName("PanelBox")
-            row = QHBoxLayout(box)
-            row.setContentsMargins(14, 12, 14, 12)
-
-            left = QVBoxLayout()
-            left.setSpacing(3)
-            head = QLabel(entry.query_summary)
-            head.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {PALETTE['text']}; background: transparent;")
-            meta = QLabel(
-                f"{entry.created_at} UTC  /  {entry.result_count} results  /  sorted by {entry.sort_by} ({entry.order})"
-            )
-            meta.setStyleSheet(f"font-size: 11.5px; color: {PALETTE['text_muted']}; background: transparent;")
-            left.addWidget(head)
-            left.addWidget(meta)
-            if entry.top_titles:
-                tops = QLabel("Top titles: " + ", ".join(entry.top_titles))
-                tops.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_secondary']}; background: transparent;")
-                left.addWidget(tops)
-            row.addLayout(left, 1)
-
-            reopen = QPushButton("Reopen")
-            reopen.setIcon(svg_icon("rotate-ccw", PALETTE["text"], 13))
-            reopen.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            reopen.clicked.connect(lambda _=False, e=entry: self._reopen_history(e))
-            row.addWidget(reopen)
-            self.history_list.addWidget(box)
-
-        self.history_list.addStretch(1)
-
-    def _reopen_history(self, entry) -> None:
-        self._switch_page(0)
-        self.genre_bar.set_selected_genres(entry.genres)
-        for i in range(self.sort_combo.count()):
-            data = self.sort_combo.itemData(i)
-            if isinstance(data, tuple) and data[0] == entry.sort_by:
-                self.sort_combo.setCurrentIndex(i)
-                break
-        self.refresh_discover()
-
-    def _on_clear_history(self) -> None:
-        self.db.clear_history()
-        self.refresh_history()
-
-    # ------------------------------------------------------------------
-    # Page 4: Data & Sync
-    # ------------------------------------------------------------------
-    def _build_data_page(self) -> QWidget:
-        page = QWidget()
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll)
 
-        body = QWidget()
-        layout = QVBoxLayout(body)
-        layout.setContentsMargins(24, 20, 24, 24)
-        layout.setSpacing(14)
-        scroll.setWidget(body)
+        center_wrap = QWidget()
+        center_row = QHBoxLayout(center_wrap)
+        center_row.setContentsMargins(24, 24, 24, 36)
+        center_row.addStretch(1)
 
-        title = QLabel("Catalog")
+        col = QWidget()
+        col.setMaximumWidth(680)
+        col.setMinimumWidth(520)
+        layout = QVBoxLayout(col)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        center_row.addWidget(col)
+        center_row.addStretch(1)
+        scroll.setWidget(center_wrap)
+
+        title = QLabel("Settings")
         title.setObjectName("PageTitle")
-        sub = QLabel("Manage your movie library, expand the catalog, and configure poster lookups.")
-        sub.setWordWrap(True)
+        sub = QLabel(f"Film Counsel v{__version__}  ·  Catalog, posters, and storage preferences.")
         sub.setObjectName("PageSubtitle")
         layout.addWidget(title)
         layout.addWidget(sub)
 
-        # Catalog Status Card
-        stats_box = QFrame()
-        stats_box.setObjectName("PanelBox")
-        sb_layout = QVBoxLayout(stats_box)
-        sb_layout.setContentsMargins(16, 14, 16, 14)
-        sb_layout.setSpacing(6)
-        h1 = QLabel("YOUR LIBRARY")
-        h1.setObjectName("SectionHeading")
-        sb_layout.addWidget(h1)
-
-        self.data_stats_lbl = QLabel()
-        self.data_stats_lbl.setWordWrap(True)
-        self.data_stats_lbl.setStyleSheet(
-            f"font-size: 13px; color: {PALETTE['text']}; line-height: 1.5; background: transparent;"
-        )
-        sb_layout.addWidget(self.data_stats_lbl)
-        layout.addWidget(stats_box)
-
-        # Expand Movie Catalog Card
+        # Catalog Card
         sync_box = QFrame()
         sync_box.setObjectName("PanelBox")
-        sy_layout = QVBoxLayout(sync_box)
-        sy_layout.setContentsMargins(16, 14, 16, 14)
-        sy_layout.setSpacing(10)
+        sy = QVBoxLayout(sync_box)
+        sy.setContentsMargins(22, 18, 22, 20)
+        sy.setSpacing(12)
 
-        h2 = QLabel("EXPAND MOVIE CATALOG")
-        h2.setObjectName("SectionHeading")
-        sy_layout.addWidget(h2)
+        h1 = QLabel("MOVIE CATALOG")
+        h1.setObjectName("SectionHeading")
+        sy.addWidget(h1)
 
-        desc2 = QLabel(
-            "Download the full IMDb movie catalog locally to browse 25,000+ feature films with instant search and filtering."
+        self.data_stats_lbl = QLabel("")
+        self.data_stats_lbl.setWordWrap(True)
+        self.data_stats_lbl.setStyleSheet(
+            f"font-size: 13.5px; color: {PALETTE['text']}; line-height: 1.6; background: transparent;"
         )
-        desc2.setWordWrap(True)
-        desc2.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;")
-        sy_layout.addWidget(desc2)
+        sy.addWidget(self.data_stats_lbl)
 
         sync_controls = QHBoxLayout()
         sync_controls.setSpacing(10)
-        votes_lbl = QLabel("Minimum votes:")
-        votes_lbl.setStyleSheet("background: transparent;")
+        votes_lbl = QLabel("Min votes:")
+        votes_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
         self.sync_votes_spin = QSpinBox()
         self.sync_votes_spin.setRange(500, 100000)
-        self.sync_votes_spin.setSingleStep(1000)
+        self.sync_votes_spin.setSingleStep(500)
         self.sync_votes_spin.setValue(self.settings.min_votes_sync)
 
         self.include_tv_chk = QCheckBox("Include TV Movies")
         self.include_tv_chk.setChecked(self.settings.include_tv_movies)
 
-        self.sync_btn = QPushButton("Update Full Catalog")
+        self.sync_btn = QPushButton("Update Catalog")
         self.sync_btn.setObjectName("PrimaryButton")
-        self.sync_btn.setIcon(svg_icon("refresh", "#101217", 14))
+        self.sync_btn.setIcon(svg_icon("refresh", "#121418", 14))
         self.sync_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.sync_btn.clicked.connect(self._start_imdb_sync)
 
@@ -1169,80 +1146,76 @@ class FilmCounselWindow(QMainWindow):
         sync_controls.addWidget(self.include_tv_chk)
         sync_controls.addStretch(1)
         sync_controls.addWidget(self.sync_btn)
-        sy_layout.addLayout(sync_controls)
+        sy.addLayout(sync_controls)
 
         self.sync_progress = QProgressBar()
         self.sync_progress.setRange(0, 100)
         self.sync_progress.setValue(0)
         self.sync_progress.setVisible(False)
-        sy_layout.addWidget(self.sync_progress)
+        sy.addWidget(self.sync_progress)
 
         self.sync_status_lbl = QLabel("")
-        self.sync_status_lbl.setStyleSheet(f"font-size: 12px; color: {PALETTE['gold']}; background: transparent;")
+        self.sync_status_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['gold']}; background: transparent;")
         self.sync_status_lbl.setVisible(False)
-        sy_layout.addWidget(self.sync_status_lbl)
+        sy.addWidget(self.sync_status_lbl)
         layout.addWidget(sync_box)
 
         # Posters & Details Card
         api_box = QFrame()
         api_box.setObjectName("PanelBox")
-        ap_layout = QVBoxLayout(api_box)
-        ap_layout.setContentsMargins(16, 14, 16, 14)
-        ap_layout.setSpacing(10)
+        ap = QVBoxLayout(api_box)
+        ap.setContentsMargins(22, 18, 22, 20)
+        ap.setSpacing(12)
 
-        h3 = QLabel("POSTERS & DETAILS")
-        h3.setObjectName("SectionHeading")
-        ap_layout.addWidget(h3)
+        h2 = QLabel("POSTERS & DETAILS")
+        h2.setObjectName("SectionHeading")
+        ap.addWidget(h2)
 
-        self.enrichment_chk = QCheckBox("Automatically fetch movie posters && synopses")
+        self.enrichment_chk = QCheckBox("Automatically download movie posters && synopses")
         self.enrichment_chk.setChecked(self.settings.enable_online_enrichment)
-        ap_layout.addWidget(self.enrichment_chk)
-
-        enrich_note = QLabel(
-            "Downloads movie covers and summaries in the background and saves them locally for fast loading."
-        )
-        enrich_note.setWordWrap(True)
-        enrich_note.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;")
-        ap_layout.addWidget(enrich_note)
+        ap.addWidget(self.enrichment_chk)
 
         tmdb_row = QHBoxLayout()
-        tmdb_lbl = QLabel("TMDb API Key (optional):")
-        tmdb_lbl.setStyleSheet("background: transparent;")
+        tmdb_lbl = QLabel("TMDb Key:")
+        tmdb_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
         self.tmdb_input = QLineEdit(self.settings.tmdb_api_key)
         self.tmdb_input.setEchoMode(QLineEdit.EchoMode.PasswordEchoOnEdit)
-        self.tmdb_input.setPlaceholderText("Optional free key from themoviedb.org/settings/api")
-        save_cfg_btn = QPushButton("Save Settings")
+        self.tmdb_input.setPlaceholderText("Optional key from themoviedb.org/settings/api")
+        save_cfg_btn = QPushButton("Save")
+        save_cfg_btn.setObjectName("SoftButton")
         save_cfg_btn.setIcon(svg_icon("save", PALETTE["text"], 14))
         save_cfg_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         save_cfg_btn.clicked.connect(self._save_settings)
         tmdb_row.addWidget(tmdb_lbl)
         tmdb_row.addWidget(self.tmdb_input, 1)
         tmdb_row.addWidget(save_cfg_btn)
-        ap_layout.addLayout(tmdb_row)
+        ap.addLayout(tmdb_row)
         layout.addWidget(api_box)
 
         # Storage Card
         maint_box = QFrame()
         maint_box.setObjectName("PanelBox")
-        m_layout = QHBoxLayout(maint_box)
-        m_layout.setContentsMargins(16, 14, 16, 14)
-        m_layout.setSpacing(10)
+        m_row = QHBoxLayout(maint_box)
+        m_row.setContentsMargins(22, 16, 22, 16)
+        m_row.setSpacing(10)
 
         self.cache_lbl = QLabel("Cached data: —")
         self.cache_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; background: transparent;")
-        m_layout.addWidget(self.cache_lbl, 1)
+        m_row.addWidget(self.cache_lbl, 1)
 
         clear_cache_btn = QPushButton("Clear Cache")
-        clear_cache_btn.setIcon(svg_icon("trash", PALETTE["text"], 14))
+        clear_cache_btn.setObjectName("SoftButton")
+        clear_cache_btn.setIcon(svg_icon("trash", PALETTE["text_secondary"], 14))
         clear_cache_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         clear_cache_btn.clicked.connect(self._clear_http_cache)
-        m_layout.addWidget(clear_cache_btn)
+        m_row.addWidget(clear_cache_btn)
 
-        reset_dismiss_btn = QPushButton("Restore Hidden Films")
-        reset_dismiss_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text"], 14))
+        reset_dismiss_btn = QPushButton("Restore Hidden")
+        reset_dismiss_btn.setObjectName("SoftButton")
+        reset_dismiss_btn.setIcon(svg_icon("rotate-ccw", PALETTE["text_secondary"], 14))
         reset_dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         reset_dismiss_btn.clicked.connect(self._reset_dismissed)
-        m_layout.addWidget(reset_dismiss_btn)
+        m_row.addWidget(reset_dismiss_btn)
         layout.addWidget(maint_box)
 
         layout.addStretch(1)
@@ -1252,14 +1225,12 @@ class FilmCounselWindow(QMainWindow):
         stats = self.db.catalog_stats()
         count_c, bytes_c = self.http.cache_stats()
         mb = bytes_c / (1024 * 1024)
-        self.rail_count_lbl.setText(f"{stats['total_films']:,} movies")
         self.data_stats_lbl.setText(
-            f"Movies in Catalog: {stats['total_films']:,}\n"
-            f"Movies with Posters & Details: {stats['enriched_films']:,}\n"
-            f"Watchlist: {stats['watchlist_count']} ({stats['watched_count']} watched)\n"
-            f"Catalog Updated: {stats['last_imdb_sync']}"
+            f"{stats['total_films']:,} movies in catalog  ·  "
+            f"{stats['watchlist_count']} in watchlist ({stats['watched_count']} watched)\n"
+            f"Last updated: {stats['last_imdb_sync']}"
         )
-        self.cache_lbl.setText(f"Cached Posters & Data: {count_c} items ({mb:.2f} MB)")
+        self.cache_lbl.setText(f"Cached posters & metadata: {count_c} items ({mb:.1f} MB)")
 
     def _start_imdb_sync(self) -> None:
         if self._sync_running:
@@ -1274,9 +1245,8 @@ class FilmCounselWindow(QMainWindow):
         self.sync_progress.setValue(4)
         self.sync_status_lbl.setVisible(True)
         self.sync_status_lbl.setText("Downloading full movie catalog...")
-        self.rail_sync_bar.setVisible(True)
-        self.rail_sync_bar.setValue(4)
-        self.rail_count_lbl.setText("Updating catalog...")
+        self.top_sync_pill.setText("Updating catalog...")
+        self.top_sync_pill.setVisible(True)
 
         worker = ImdbSyncWorker(
             self.db,
@@ -1293,27 +1263,23 @@ class FilmCounselWindow(QMainWindow):
         self.sync_progress.setMaximum(max(1, total))
         self.sync_progress.setValue(current)
         self.sync_status_lbl.setText(stage)
-        self.rail_sync_bar.setMaximum(max(1, total))
-        self.rail_sync_bar.setValue(current)
-        self.rail_count_lbl.setText(f"Updating catalog... {current}%")
+        self.top_sync_pill.setText(f"Updating catalog · {current}%")
 
     def _on_sync_finished(self, result: SyncResult) -> None:
         self._sync_running = False
         self.sync_btn.setEnabled(True)
         self.sync_progress.setValue(100)
-        self.sync_status_lbl.setText(
-            f"Complete — {result.films_indexed:,} titles ready in your catalog."
-        )
-        self.rail_sync_bar.setVisible(False)
+        self.sync_status_lbl.setText(f"Catalog ready — {result.films_indexed:,} titles.")
+        self.top_sync_pill.setVisible(False)
         self.refresh_data_stats()
         self.refresh_discover(log_session=False)
         self.refresh_counsel()
+        self.toast.show_message(f"Catalog updated ({result.films_indexed:,} titles)")
 
     def _on_sync_failed(self, error_msg: str) -> None:
         self._sync_running = False
         self.sync_btn.setEnabled(True)
-        self.rail_sync_bar.setVisible(False)
-        self.refresh_data_stats()
+        self.top_sync_pill.setVisible(False)
         self.sync_status_lbl.setText(f"Update paused: {error_msg}")
 
     def _save_settings(self) -> None:
@@ -1334,10 +1300,10 @@ class FilmCounselWindow(QMainWindow):
     def _reset_dismissed(self) -> None:
         self.db.clear_dismissed()
         self.refresh_counsel()
-        self.toast.show_message("Hidden films restored")
+        self.toast.show_message("Hidden movies restored")
 
     # ------------------------------------------------------------------
-    # Shared Grid, Selection, Background Cover Loading & Watchlist Sync
+    # Shared Gallery, Background Poster Loading, Detail Sheet & Watchlist
     # ------------------------------------------------------------------
     def _populate_film_grid(
         self,
@@ -1347,14 +1313,14 @@ class FilmCounselWindow(QMainWindow):
         show_reason: bool,
         use_poster_grid: bool = True,
         show_load_more: bool = False,
-        empty_message: str = "No films matched your current filters. Try widening your genres or rating floor.",
+        empty_message: str = "No movies matched those filters.",
     ) -> None:
         self._clear_layout(grid)
         self._prune_dead_card_refs()
 
         self._grid_columns = self._compute_poster_columns()
         columns = self._grid_columns if use_poster_grid else 1
-        for col in range(5):
+        for col in range(8):
             grid.setColumnStretch(col, 1 if col < columns else 0)
 
         if not films:
@@ -1362,14 +1328,14 @@ class FilmCounselWindow(QMainWindow):
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setStyleSheet(
-                f"color: {PALETTE['text_muted']}; font-size: 13px; padding: 48px 20px; background: transparent;"
+                f"color: {PALETTE['text_muted']}; font-size: 14px; padding: 64px 20px; background: transparent;"
             )
             grid.addWidget(empty, 0, 0, 1, columns)
             return
 
         wl_map = self.db.get_watchlist_map()
         missing_covers: list[Film] = []
-        card_cls = PosterCard if use_poster_grid else FilmCard
+        card_cls = CinemaTile if use_poster_grid else FilmRow
 
         for idx, film in enumerate(films):
             entry = wl_map.get(film.imdb_id)
@@ -1379,10 +1345,10 @@ class FilmCounselWindow(QMainWindow):
                 status=entry.status if entry else "",
                 show_reason=show_reason,
             )
-            card.set_selected(film.imdb_id == self._selected_imdb_id)
-            card.clicked.connect(self._select_film)
+            card.clicked.connect(self._open_film_detail)
             card.watchlist_toggled.connect(self._quick_toggle_watchlist)
-            grid.addWidget(card, idx // columns, idx % columns)
+            align = Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter if use_poster_grid else Qt.AlignmentFlag.AlignTop
+            grid.addWidget(card, idx // columns, idx % columns, align)
 
             self._active_cards.setdefault(film.imdb_id, []).append(card)
 
@@ -1400,33 +1366,33 @@ class FilmCounselWindow(QMainWindow):
 
         next_row = (len(films) + columns - 1) // columns
         if show_load_more:
+            more_wrap = QHBoxLayout()
+            more_wrap.addStretch(1)
             more_btn = QPushButton("Load More Movies")
-            more_btn.setObjectName("GhostButton")
+            more_btn.setObjectName("SoftButton")
             more_btn.setFixedHeight(38)
+            more_btn.setMinimumWidth(200)
             more_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             more_btn.clicked.connect(self._load_more_discover)
-            grid.addWidget(more_btn, next_row, 0, 1, columns)
+            more_wrap.addWidget(more_btn)
+            more_wrap.addStretch(1)
+            more_host = QWidget()
+            more_host.setLayout(more_wrap)
+            grid.addWidget(more_host, next_row, 0, 1, columns)
             next_row += 1
 
         grid.setRowStretch(next_row, 1)
 
         if missing_covers:
-            # Prioritize currently visible titles ahead of any older view's queued covers
             self._queue_background_enrichment(missing_covers, replace_pending=True)
 
-    def _select_film(self, film: Film) -> None:
-        self._selected_imdb_id = film.imdb_id
-        self._prune_dead_card_refs()
-        for imdb_id, cards in self._active_cards.items():
-            for card in cards:
-                card.set_selected(imdb_id == film.imdb_id)
-
+    def _open_film_detail(self, film: Film) -> None:
         fresh = self.db.get_film(film.imdb_id) or film
         entry = self.db.get_watchlist_map().get(fresh.imdb_id)
-        self.inspector.show_film(fresh, entry)
+        self.detail_sheet.open_film(fresh, entry, animate=True)
 
         if fresh.imdb_id in self._poster_cache:
-            self.inspector.set_poster_image(fresh.imdb_id, self._poster_cache[fresh.imdb_id], animate=False)
+            self.detail_sheet.set_poster_image(fresh.imdb_id, self._poster_cache[fresh.imdb_id], animate=False)
         elif fresh.poster_url:
             self._queue_poster_fetch(fresh.imdb_id, fresh.poster_url)
 
@@ -1442,7 +1408,6 @@ class FilmCounselWindow(QMainWindow):
         replace_pending: bool = False,
     ) -> None:
         if replace_pending and not priority:
-            # Keep only full-detail (clicked) tasks, replace old view's background cover queue
             self._enrich_queue = deque(item for item in self._enrich_queue if not item[1])
 
         queued_ids = {f.imdb_id for f, _ in self._enrich_queue}
@@ -1477,7 +1442,6 @@ class FilmCounselWindow(QMainWindow):
             worker.signals.finished.connect(self._on_film_enriched)
             self.pool.start(worker)
 
-        # Once visible covers are done, gently pre-warm posters for top titles across the catalog
         if (
             not self._enrich_queue
             and not self._enrich_inflight
@@ -1488,7 +1452,6 @@ class FilmCounselWindow(QMainWindow):
             self._schedule_catalog_poster_prewarm()
 
     def _schedule_catalog_poster_prewarm(self) -> None:
-        """Background warm-up: fetch & cache posters for top catalog titles across genres."""
         top_missing = [
             f
             for f in self.db.all_films(limit=250)
@@ -1499,10 +1462,10 @@ class FilmCounselWindow(QMainWindow):
 
     def _on_film_enriched(self, updated: Film) -> None:
         self._enrich_inflight.discard(updated.imdb_id)
-        self.inspector.update_film_enrichment(updated)
+        self.detail_sheet.update_film_enrichment(updated)
         if updated.poster_url:
             if updated.imdb_id in self._poster_cache:
-                self.inspector.set_poster_image(updated.imdb_id, self._poster_cache[updated.imdb_id])
+                self.detail_sheet.set_poster_image(updated.imdb_id, self._poster_cache[updated.imdb_id])
                 self._prune_dead_card_refs()
                 for card in self._active_cards.get(updated.imdb_id, []):
                     card.set_poster_image(self._poster_cache[updated.imdb_id])
@@ -1529,32 +1492,31 @@ class FilmCounselWindow(QMainWindow):
         self._prune_dead_card_refs()
         for card in self._active_cards.get(imdb_id, []):
             card.set_poster_image(image)
-        self.inspector.set_poster_image(imdb_id, image)
+        self.detail_sheet.set_poster_image(imdb_id, image)
 
     def _quick_toggle_watchlist(self, film: Film) -> None:
         wl_map = self.db.get_watchlist_map()
         if film.imdb_id in wl_map:
             self.db.remove_from_watchlist(film.imdb_id)
             in_wl, status = False, ""
-            self.toast.show_message(f"Removed \"{film.title}\" from Watchlist")
+            self.toast.show_message(f"Removed \"{film.title}\"")
         else:
             self.db.add_to_watchlist(film, status="to_watch")
             in_wl, status = True, "to_watch"
             self.toast.show_message(f"Saved \"{film.title}\" to Watchlist")
 
         self._sync_card_watchlist_badges(film.imdb_id, in_wl, status)
-        if self.inspector.current_film_id() == film.imdb_id:
-            self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id), animate=False)
-            if film.imdb_id in self._poster_cache:
-                self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
+        self.detail_sheet.refresh_entry(film, self.db.get_watchlist_map().get(film.imdb_id))
+        if film.imdb_id in self._poster_cache:
+            self.detail_sheet.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
         self.refresh_data_stats()
 
     def _on_watchlist_save(self, film: Film, status: str, rating: int | None, notes: str) -> None:
         self.db.add_to_watchlist(film, status=status, user_rating=rating, notes=notes)
         self._sync_card_watchlist_badges(film.imdb_id, True, status)
-        self.inspector.show_film(film, self.db.get_watchlist_map().get(film.imdb_id), animate=False)
+        self.detail_sheet.refresh_entry(film, self.db.get_watchlist_map().get(film.imdb_id))
         if film.imdb_id in self._poster_cache:
-            self.inspector.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
+            self.detail_sheet.set_poster_image(film.imdb_id, self._poster_cache[film.imdb_id], animate=False)
         self.refresh_data_stats()
         if self.stack.currentIndex() == 2:
             self.refresh_watchlist()
@@ -1563,10 +1525,10 @@ class FilmCounselWindow(QMainWindow):
         self.db.remove_from_watchlist(imdb_id)
         self._sync_card_watchlist_badges(imdb_id, False, "")
         film = self.db.get_film(imdb_id)
-        if film and self.inspector.current_film_id() == imdb_id:
-            self.inspector.show_film(film, None, animate=False)
+        if film:
+            self.detail_sheet.refresh_entry(film, None)
             if imdb_id in self._poster_cache:
-                self.inspector.set_poster_image(imdb_id, self._poster_cache[imdb_id], animate=False)
+                self.detail_sheet.set_poster_image(imdb_id, self._poster_cache[imdb_id], animate=False)
         self.refresh_data_stats()
         if self.stack.currentIndex() == 2:
             self.refresh_watchlist()
@@ -1574,7 +1536,7 @@ class FilmCounselWindow(QMainWindow):
     def _on_dismiss_film(self, film: Film) -> None:
         self.db.dismiss_film(film.imdb_id)
         self.refresh_counsel()
-        self.toast.show_message(f"Hid \"{film.title}\" from Counsel Picks")
+        self.toast.show_message(f"Hid \"{film.title}\" from For You")
 
     def _sync_card_watchlist_badges(self, imdb_id: str, in_wl: bool, status: str) -> None:
         self._prune_dead_card_refs()
@@ -1584,7 +1546,7 @@ class FilmCounselWindow(QMainWindow):
     def _prune_dead_card_refs(self) -> None:
         from shiboken6 import isValid
 
-        cleaned: dict[str, list[PosterCard | FilmCard]] = {}
+        cleaned: dict[str, list[CinemaTile | FilmRow]] = {}
         for imdb_id, cards in self._active_cards.items():
             alive = [c for c in cards if isValid(c)]
             if alive:

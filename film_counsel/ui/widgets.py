@@ -1,12 +1,15 @@
-"""Handcrafted UI widgets for Film Counsel using crisp SVG vector icons (zero ASCII/emoji icons)."""
+"""Ground-up minimalist widgets for Film Counsel: borderless CinemaTile posters,
+airy FilmRow list items, slide-over MovieDetailSheet, and centered TasteCalibrationWidget.
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QCursor, QDesktopServices, QImage, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QCursor, QDesktopServices, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
+    QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -22,12 +25,13 @@ from PySide6.QtWidgets import (
 from film_counsel.config import ALL_GENRES
 from film_counsel.models import Film, TasteProfile, WatchlistEntry
 from film_counsel.ui.animations import fade_in_widget
+from film_counsel.ui.fonts import DISPLAY_FONT, UI_FONT
 from film_counsel.ui.icons import svg_icon, svg_pixmap
 from film_counsel.ui.theme import PALETTE, render_placeholder_poster
 
 
-def _rounded_cover_pixmap(img: QImage, width: int, height: int, radius: int = 8) -> QPixmap:
-    """Scale, center-crop, and smoothly round corners of a poster image."""
+def _rounded_cover_pixmap(img: QImage, width: int, height: int, radius: int = 10) -> QPixmap:
+    """Scale, center-crop, and round corners cleanly for poster artwork."""
     scaled = QPixmap.fromImage(img).scaled(
         QSize(width, height),
         Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -49,34 +53,8 @@ def _rounded_cover_pixmap(img: QImage, width: int, height: int, radius: int = 8)
     return out
 
 
-class RatingBadge(QFrame):
-    """Crisp gold rating pill pairing an SVG star icon with a numeric IMDb score."""
-
-    def __init__(self, rating_text: str, *, compact: bool = False, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setStyleSheet(
-            f"QFrame {{ background-color: {PALETTE['gold_soft']}; "
-            f"border: 1px solid rgba(212, 163, 89, 0.45); border-radius: 5px; }}"
-        )
-        row = QHBoxLayout(self)
-        row.setContentsMargins(6 if compact else 7, 2, 7 if compact else 8, 2)
-        row.setSpacing(4)
-
-        star_lbl = QLabel()
-        star_lbl.setStyleSheet("background: transparent; border: none;")
-        star_lbl.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 11 if compact else 12))
-        row.addWidget(star_lbl)
-
-        val_lbl = QLabel(rating_text)
-        val_lbl.setStyleSheet(
-            f"color: {PALETTE['gold']}; font-size: {11 if compact else 11.5}px; "
-            f"font-weight: 700; background: transparent; border: none;"
-        )
-        row.addWidget(val_lbl)
-
-
 class GenrePillBar(QWidget):
-    """Clean collapsible multi-select grid of all 26 film genres."""
+    """Spacious multi-select grid of all 26 genres."""
 
     selection_changed = Signal()
 
@@ -84,14 +62,14 @@ class GenrePillBar(QWidget):
         super().__init__(parent)
         self._buttons: dict[str, QPushButton] = {}
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, 6, 0, 2)
+        root.setContentsMargins(0, 4, 0, 2)
         root.setSpacing(6)
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(6)
-        grid.setVerticalSpacing(6)
+        grid.setHorizontalSpacing(7)
+        grid.setVerticalSpacing(7)
 
-        cols = 7
+        cols = 9
         for idx, genre in enumerate(ALL_GENRES):
             btn = QPushButton(genre)
             btn.setObjectName("GenrePill")
@@ -118,14 +96,14 @@ class GenrePillBar(QWidget):
         self.set_selected_genres(())
 
 
-class PosterCard(QFrame):
-    """Sleek cinema poster-first card for Discover and Counsel Picks grid views."""
+class CinemaTile(QFrame):
+    """Borderless, calm floating poster card with subtle top badges and clean 2-line caption."""
 
     clicked = Signal(object)  # Film
     watchlist_toggled = Signal(object)  # Film
 
-    POSTER_W = 200
-    POSTER_H = 286
+    POSTER_W = 190
+    POSTER_H = 278
 
     def __init__(
         self,
@@ -138,117 +116,137 @@ class PosterCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.film = film
-        self.setObjectName("PosterCard")
-        self.setProperty("selected", False)
+        self.setObjectName("CinemaTile")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedWidth(self.POSTER_W + 4)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 11)
+        layout.setContentsMargins(2, 2, 2, 8)
         layout.setSpacing(8)
 
-        # Poster frame
-        self.poster_label = QLabel()
-        self.poster_label.setFixedSize(self.POSTER_W, self.POSTER_H)
+        # Poster container with subtle rim highlight on hover + overlaid rating & bookmark pills
+        self.poster_frame = QFrame()
+        self.poster_frame.setObjectName("PosterFrame")
+        self.poster_frame.setFixedSize(self.POSTER_W, self.POSTER_H)
+
+        self.poster_label = QLabel(self.poster_frame)
+        self.poster_label.setGeometry(1, 1, self.POSTER_W - 2, self.POSTER_H - 2)
         self.poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.poster_label.setStyleSheet("background: transparent; border: none;")
         self.poster_label.setPixmap(
             _rounded_cover_pixmap(
-                render_placeholder_poster(film, self.POSTER_W, self.POSTER_H).toImage(),
-                self.POSTER_W,
-                self.POSTER_H,
-                radius=7,
+                render_placeholder_poster(film, self.POSTER_W - 2, self.POSTER_H - 2).toImage(),
+                self.POSTER_W - 2,
+                self.POSTER_H - 2,
+                radius=10,
             )
         )
-        poster_wrap = QHBoxLayout()
-        poster_wrap.setContentsMargins(0, 0, 0, 0)
-        poster_wrap.addStretch(1)
-        poster_wrap.addWidget(self.poster_label)
-        poster_wrap.addStretch(1)
-        layout.addLayout(poster_wrap)
 
-        # Title
-        title_lbl = QLabel(film.title)
-        title_lbl.setMinimumWidth(0)
-        title_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        # Subtle floating rating chip (top-right inside poster)
+        if film.rating is not None:
+            rating_chip = QFrame(self.poster_frame)
+            rating_chip.setStyleSheet(
+                "QFrame { background-color: rgba(14, 16, 21, 210); "
+                "border: 1px solid rgba(255, 255, 255, 26); border-radius: 7px; }"
+            )
+            r_row = QHBoxLayout(rating_chip)
+            r_row.setContentsMargins(6, 3, 7, 3)
+            r_row.setSpacing(4)
+            s_lbl = QLabel()
+            s_lbl.setStyleSheet("background: transparent; border: none;")
+            s_lbl.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 10))
+            r_row.addWidget(s_lbl)
+            v_lbl = QLabel(film.formatted_rating)
+            v_lbl.setStyleSheet(
+                f"color: {PALETTE['text']}; font-size: 11px; font-weight: 700; "
+                "background: transparent; border: none;"
+            )
+            r_row.addWidget(v_lbl)
+            rating_chip.adjustSize()
+            rating_chip.move(self.POSTER_W - rating_chip.width() - 8, 8)
+
+        # Subtle floating bookmark button (top-left inside poster)
+        self.save_btn = QPushButton(self.poster_frame)
+        self.save_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.save_btn.setFixedSize(30, 30)
+        self.save_btn.setIconSize(QSize(14, 14))
+        self.save_btn.move(8, 8)
+        self.save_btn.clicked.connect(lambda: self.watchlist_toggled.emit(self.film))
+        self.set_watchlist_state(in_watchlist, status)
+
+        layout.addWidget(self.poster_frame)
+
+        # Clean borderless typography directly under poster
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(2, 0, 2, 0)
+        text_col.setSpacing(2)
+
+        title_font = QFont(UI_FONT)
+        title_font.setPixelSize(13)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        elided_title = QFontMetrics(title_font).elidedText(
+            film.title, Qt.TextElideMode.ElideRight, self.POSTER_W - 6
+        )
+        title_lbl = QLabel(elided_title)
+        title_lbl.setFont(title_font)
+        if elided_title != film.title:
+            title_lbl.setToolTip(film.title)
         title_lbl.setStyleSheet(
-            f"font-size: 13.5px; font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+            f"color: {PALETTE['text']}; background: transparent;"
         )
-        layout.addWidget(title_lbl)
+        text_col.addWidget(title_lbl)
 
-        # Year + Runtime + Genre
-        meta_text = f"{film.year or 'N/A'}  /  {film.formatted_runtime}"
-        if film.genres:
-            meta_text += f"  /  {film.genres[0]}"
-        meta_lbl = QLabel(meta_text)
-        meta_lbl.setMinimumWidth(0)
-        meta_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        meta_lbl.setStyleSheet(
-            f"font-size: 11.5px; color: {PALETTE['text_secondary']}; background: transparent;"
+        sub_parts = [str(film.year) if film.year else "N/A", film.formatted_runtime]
+        sub_lbl = QLabel("  ·  ".join(sub_parts))
+        sub_lbl.setMinimumWidth(0)
+        sub_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        sub_lbl.setStyleSheet(
+            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
         )
-        layout.addWidget(meta_lbl)
+        text_col.addWidget(sub_lbl)
 
         if show_reason and film.match_reason:
             reason_lbl = QLabel(film.match_reason)
             reason_lbl.setWordWrap(True)
             reason_lbl.setStyleSheet(
-                f"font-size: 11px; color: {PALETTE['gold']}; font-style: italic; background: transparent;"
+                f"font-size: 11.5px; color: {PALETTE['gold']}; font-style: italic; "
+                "padding-top: 2px; background: transparent;"
             )
-            layout.addWidget(reason_lbl)
+            text_col.addWidget(reason_lbl)
 
-        # Bottom action strip: RatingBadge + Bookmark Icon Button
-        bottom = QHBoxLayout()
-        bottom.setContentsMargins(0, 2, 0, 0)
-        bottom.setSpacing(6)
-        bottom.addWidget(RatingBadge(film.formatted_rating, compact=True))
-        bottom.addStretch(1)
-
-        self.save_btn = QPushButton()
-        self.save_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.save_btn.setFixedHeight(28)
-        self.save_btn.setIconSize(QSize(13, 13))
-        self.save_btn.clicked.connect(lambda: self.watchlist_toggled.emit(self.film))
-        self.set_watchlist_state(in_watchlist, status)
-        bottom.addWidget(self.save_btn)
-        layout.addLayout(bottom)
+        layout.addLayout(text_col)
 
     def set_watchlist_state(self, in_watchlist: bool, status: str = "") -> None:
         if status == "watched":
             self.save_btn.setIcon(svg_icon("check-circle", PALETTE["sage"], 14))
-            self.save_btn.setText("Watched")
+            self.save_btn.setToolTip("Watched")
             self.save_btn.setStyleSheet(
-                f"background: {PALETTE['sage_soft']}; color: {PALETTE['sage']}; "
-                f"border: 1px solid {PALETTE['sage']}; border-radius: 6px; "
-                f"padding: 2px 9px; font-size: 11px; font-weight: 600;"
+                "QPushButton { background-color: rgba(20, 38, 28, 225); "
+                f"border: 1px solid {PALETTE['sage']}; border-radius: 15px; padding: 0; }}"
             )
         elif in_watchlist:
             self.save_btn.setIcon(svg_icon("bookmark-filled", PALETTE["gold"], 14))
-            self.save_btn.setText("Saved")
+            self.save_btn.setToolTip("In Watchlist")
             self.save_btn.setStyleSheet(
-                f"background: {PALETTE['gold_soft']}; color: {PALETTE['gold']}; "
-                f"border: 1px solid {PALETTE['gold']}; border-radius: 6px; "
-                f"padding: 2px 9px; font-size: 11px; font-weight: 600;"
+                "QPushButton { background-color: rgba(42, 34, 22, 230); "
+                f"border: 1px solid {PALETTE['gold']}; border-radius: 15px; padding: 0; }}"
             )
         else:
-            self.save_btn.setIcon(svg_icon("bookmark", PALETTE["text_secondary"], 14))
-            self.save_btn.setText("Save")
+            self.save_btn.setIcon(svg_icon("bookmark", PALETTE["text"], 14))
+            self.save_btn.setToolTip("Save to Watchlist")
             self.save_btn.setStyleSheet(
-                f"background: transparent; color: {PALETTE['text_secondary']}; "
-                f"border: 1px solid {PALETTE['border']}; border-radius: 6px; "
-                f"padding: 2px 9px; font-size: 11px; font-weight: 500;"
+                "QPushButton { background-color: rgba(14, 16, 21, 175); "
+                "border: 1px solid rgba(255, 255, 255, 28); border-radius: 15px; padding: 0; }"
+                "QPushButton:hover { background-color: rgba(34, 39, 50, 235); "
+                f"border-color: {PALETTE['gold']}; }}"
             )
-
-    def set_selected(self, selected: bool) -> None:
-        self.setProperty("selected", selected)
-        self.style().unpolish(self)
-        self.style().polish(self)
 
     def set_poster_image(self, img: QImage, *, animate: bool = True) -> None:
         if img.isNull():
             return
         self.poster_label.setPixmap(
-            _rounded_cover_pixmap(img, self.POSTER_W, self.POSTER_H, radius=7)
+            _rounded_cover_pixmap(img, self.POSTER_W - 2, self.POSTER_H - 2, radius=10)
         )
         if animate:
             fade_in_widget(self.poster_label, duration_ms=220, start_opacity=0.25)
@@ -259,8 +257,8 @@ class PosterCard(QFrame):
         super().mousePressEvent(event)
 
 
-class FilmCard(QFrame):
-    """Sleek horizontal editorial row card for List view and Watchlist."""
+class FilmRow(QFrame):
+    """Calm, spacious horizontal row for List view and Watchlist."""
 
     clicked = Signal(object)  # Film
     watchlist_toggled = Signal(object)  # Film
@@ -276,94 +274,86 @@ class FilmCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.film = film
-        self.setObjectName("FilmCard")
-        self.setProperty("selected", False)
+        self.setObjectName("FilmRow")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setFixedHeight(114 if show_reason else 100)
-        self.setMinimumWidth(0)
+        self.setFixedHeight(98 if not show_reason else 110)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 9, 14, 9)
-        layout.setSpacing(14)
+        layout.setContentsMargins(14, 10, 16, 10)
+        layout.setSpacing(16)
 
         self.poster_label = QLabel()
-        self.poster_label.setFixedSize(56, 82)
-        self.poster_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.poster_label.setFixedSize(52, 76)
         self.poster_label.setStyleSheet("background: transparent; border: none;")
         self.poster_label.setPixmap(
             _rounded_cover_pixmap(
-                render_placeholder_poster(film, 56, 82).toImage(), 56, 82, radius=5
+                render_placeholder_poster(film, 52, 76).toImage(), 52, 76, radius=6
             )
         )
         layout.addWidget(self.poster_label)
 
         body = QVBoxLayout()
         body.setContentsMargins(0, 2, 0, 2)
-        body.setSpacing(4)
-
-        top_row = QHBoxLayout()
-        top_row.setContentsMargins(0, 0, 0, 0)
-        top_row.setSpacing(10)
+        body.setSpacing(3)
 
         title_lbl = QLabel(film.title)
         title_lbl.setMinimumWidth(0)
         title_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         title_lbl.setStyleSheet(
-            f"font-size: 14px; font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+            f"font-size: 14.5px; font-weight: 600; color: {PALETTE['text']}; background: transparent;"
         )
-        top_row.addWidget(title_lbl, 1)
-        top_row.addWidget(RatingBadge(film.formatted_rating))
-        body.addLayout(top_row)
+        body.addWidget(title_lbl)
 
-        meta_parts = [
-            str(film.year) if film.year else "N/A",
-            film.formatted_runtime,
-            f"{film.formatted_votes} votes",
-        ]
+        meta_parts = [str(film.year) if film.year else "N/A", film.formatted_runtime]
+        if film.genres:
+            meta_parts.append(", ".join(film.genres[:3]))
         if film.director:
             meta_parts.append(film.director)
-        meta_lbl = QLabel("  /  ".join(meta_parts))
+        meta_lbl = QLabel("  ·  ".join(meta_parts))
         meta_lbl.setMinimumWidth(0)
         meta_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         meta_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['text_secondary']}; background: transparent;"
+            f"font-size: 12.5px; color: {PALETTE['text_secondary']}; background: transparent;"
         )
         body.addWidget(meta_lbl)
-
-        genre_lbl = QLabel(", ".join(film.genres) if film.genres else "Unclassified")
-        genre_lbl.setMinimumWidth(0)
-        genre_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        genre_lbl.setStyleSheet(
-            f"font-size: 11.5px; color: {PALETTE['text_muted']}; background: transparent;"
-        )
-        body.addWidget(genre_lbl)
 
         if show_reason and film.match_reason:
             reason_lbl = QLabel(film.match_reason)
             reason_lbl.setMinimumWidth(0)
             reason_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             reason_lbl.setStyleSheet(
-                f"font-size: 11.5px; color: {PALETTE['gold']}; font-style: italic; background: transparent;"
+                f"font-size: 12px; color: {PALETTE['gold']}; font-style: italic; background: transparent;"
             )
             body.addWidget(reason_lbl)
 
         body.addStretch(1)
         layout.addLayout(body, 1)
 
-        right_col = QVBoxLayout()
-        right_col.setContentsMargins(0, 0, 0, 0)
-        right_col.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+        # Clean inline rating
+        rating_wrap = QHBoxLayout()
+        rating_wrap.setSpacing(5)
+        star_lbl = QLabel()
+        star_lbl.setStyleSheet("background: transparent;")
+        star_lbl.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 13))
+        rating_wrap.addWidget(star_lbl)
+        val_lbl = QLabel(film.formatted_rating)
+        val_lbl.setStyleSheet(
+            f"font-size: 13.5px; font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+        )
+        rating_wrap.addWidget(val_lbl)
+        layout.addLayout(rating_wrap)
+
+        layout.addSpacing(8)
 
         self.save_btn = QPushButton()
         self.save_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.save_btn.setFixedHeight(30)
-        self.save_btn.setMinimumWidth(84)
+        self.save_btn.setFixedHeight(32)
+        self.save_btn.setMinimumWidth(92)
         self.save_btn.setIconSize(QSize(14, 14))
         self.save_btn.clicked.connect(lambda: self.watchlist_toggled.emit(self.film))
         self.set_watchlist_state(in_watchlist, status)
-        right_col.addWidget(self.save_btn)
-        layout.addLayout(right_col)
+        layout.addWidget(self.save_btn)
 
     def set_watchlist_state(self, in_watchlist: bool, status: str = "") -> None:
         if status == "watched":
@@ -371,35 +361,30 @@ class FilmCard(QFrame):
             self.save_btn.setText("Watched")
             self.save_btn.setStyleSheet(
                 f"background: {PALETTE['sage_soft']}; color: {PALETTE['sage']}; "
-                f"border: 1px solid {PALETTE['sage']}; border-radius: 7px; "
-                f"padding: 2px 10px; font-size: 11.5px; font-weight: 600;"
+                f"border: 1px solid {PALETTE['sage']}; border-radius: 8px; "
+                f"padding: 2px 10px; font-size: 12px; font-weight: 600;"
             )
         elif in_watchlist:
             self.save_btn.setIcon(svg_icon("bookmark-filled", PALETTE["gold"], 14))
             self.save_btn.setText("Saved")
             self.save_btn.setStyleSheet(
                 f"background: {PALETTE['gold_soft']}; color: {PALETTE['gold']}; "
-                f"border: 1px solid {PALETTE['gold']}; border-radius: 7px; "
-                f"padding: 2px 10px; font-size: 11.5px; font-weight: 600;"
+                f"border: 1px solid {PALETTE['gold']}; border-radius: 8px; "
+                f"padding: 2px 10px; font-size: 12px; font-weight: 600;"
             )
         else:
             self.save_btn.setIcon(svg_icon("bookmark", PALETTE["text_secondary"], 14))
             self.save_btn.setText("Save")
             self.save_btn.setStyleSheet(
                 f"background: transparent; color: {PALETTE['text_secondary']}; "
-                f"border: 1px solid {PALETTE['border']}; border-radius: 7px; "
-                f"padding: 2px 10px; font-size: 11.5px; font-weight: 500;"
+                f"border: 1px solid {PALETTE['border']}; border-radius: 8px; "
+                f"padding: 2px 10px; font-size: 12px; font-weight: 500;"
             )
-
-    def set_selected(self, selected: bool) -> None:
-        self.setProperty("selected", selected)
-        self.style().unpolish(self)
-        self.style().polish(self)
 
     def set_poster_image(self, img: QImage, *, animate: bool = True) -> None:
         if img.isNull():
             return
-        self.poster_label.setPixmap(_rounded_cover_pixmap(img, 56, 82, radius=5))
+        self.poster_label.setPixmap(_rounded_cover_pixmap(img, 52, 76, radius=6))
         if animate:
             fade_in_widget(self.poster_label, duration_ms=200, start_opacity=0.25)
 
@@ -410,7 +395,7 @@ class FilmCard(QFrame):
 
 
 class StarRatingBar(QWidget):
-    """Interactive 1-5 personal rating bar using crisp SVG star icons."""
+    """Interactive 1-5 star rating control using crisp SVG star vectors."""
 
     rating_changed = Signal(object)  # int | None
 
@@ -425,7 +410,7 @@ class StarRatingBar(QWidget):
 
         for idx in range(1, 6):
             btn = QPushButton()
-            btn.setFixedSize(32, 32)
+            btn.setFixedSize(34, 34)
             btn.setIconSize(QSize(16, 16))
             btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             btn.clicked.connect(lambda _=False, val=idx: self._toggle(val))
@@ -458,12 +443,413 @@ class StarRatingBar(QWidget):
             border = PALETTE["gold"] if filled else PALETTE["border"]
             bg = PALETTE["gold_soft"] if filled else PALETTE["surface"]
             btn.setStyleSheet(
-                f"background: {bg}; border: 1px solid {border}; border-radius: 7px; padding: 0;"
+                f"background: {bg}; border: 1px solid {border}; border-radius: 8px; padding: 0;"
             )
 
 
+class MovieDetailSheet(QWidget):
+    """Slide-over right-edge movie detail overlay — keeps browsing 100% uncluttered until clicked."""
+
+    watchlist_save_requested = Signal(object, str, object, str)
+    watchlist_remove_requested = Signal(str)
+    find_similar_requested = Signal(object)
+    dismiss_requested = Signal(object)
+    closed = Signal()
+
+    SHEET_W = 456
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._film: Film | None = None
+        self._entry: WatchlistEntry | None = None
+        self._slide_anim: QPropertyAnimation | None = None
+
+        self._notes_timer = QTimer(self)
+        self._notes_timer.setSingleShot(True)
+        self._notes_timer.setInterval(650)
+        self._notes_timer.timeout.connect(self._on_save_notes)
+
+        self.setObjectName("DetailSheetOverlay")
+        self.setStyleSheet("QWidget#DetailSheetOverlay { background: transparent; }")
+        self.hide()
+
+        # Translucent click-to-dismiss backdrop scrim
+        self._scrim = QFrame(self)
+        self._scrim.setStyleSheet("background-color: rgba(8, 10, 14, 145); border: none;")
+
+        # Right-docked detail sheet panel
+        self._panel = QFrame(self)
+        self._panel.setObjectName("DetailSheetPanel")
+        self._panel.setFixedWidth(self.SHEET_W)
+
+        panel_outer = QVBoxLayout(self._panel)
+        panel_outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel_outer.addWidget(scroll)
+
+        body = QWidget()
+        body.setObjectName("SheetBody")
+        body.setStyleSheet("QWidget#SheetBody { background: #161920; }")
+        scroll.setWidget(body)
+
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(26, 22, 26, 28)
+        layout.setSpacing(16)
+
+        # Top row: Genre eyebrow + crisp Close button
+        top_row = QHBoxLayout()
+        self.genre_eyebrow = QLabel("")
+        self.genre_eyebrow.setStyleSheet(
+            f"font-size: 11px; font-weight: 700; color: {PALETTE['gold']}; "
+            "letter-spacing: 1.3px; background: transparent;"
+        )
+        top_row.addWidget(self.genre_eyebrow, 1)
+
+        close_btn = QPushButton()
+        close_btn.setObjectName("IconButton")
+        close_btn.setFixedSize(32, 32)
+        close_btn.setIcon(svg_icon("x", PALETTE["text_secondary"], 16))
+        close_btn.setToolTip("Close (Esc)")
+        close_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        close_btn.clicked.connect(self.dismiss_sheet)
+        top_row.addWidget(close_btn)
+        layout.addLayout(top_row)
+
+        # Hero Split: Rounded Poster + Lora Title & Metadata
+        hero_row = QHBoxLayout()
+        hero_row.setSpacing(18)
+
+        self.poster_lbl = QLabel()
+        self.poster_lbl.setFixedSize(134, 198)
+        self.poster_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.poster_lbl.setStyleSheet("background: transparent; border: none;")
+        hero_row.addWidget(self.poster_lbl, 0, Qt.AlignmentFlag.AlignTop)
+
+        hero_meta = QVBoxLayout()
+        hero_meta.setSpacing(7)
+
+        self.title_lbl = QLabel()
+        self.title_lbl.setWordWrap(True)
+        self.title_lbl.setStyleSheet(
+            f"font-family: '{DISPLAY_FONT}', Georgia, serif; font-size: 22px; "
+            f"font-weight: 700; color: {PALETTE['text']}; background: transparent;"
+        )
+        hero_meta.addWidget(self.title_lbl)
+
+        self.meta_lbl = QLabel()
+        self.meta_lbl.setWordWrap(True)
+        self.meta_lbl.setStyleSheet(
+            f"font-size: 13px; color: {PALETTE['text_secondary']}; background: transparent;"
+        )
+        hero_meta.addWidget(self.meta_lbl)
+
+        self.director_lbl = QLabel()
+        self.director_lbl.setWordWrap(True)
+        self.director_lbl.setStyleSheet(
+            f"font-size: 12.5px; color: {PALETTE['text_muted']}; background: transparent;"
+        )
+        hero_meta.addWidget(self.director_lbl)
+
+        hero_meta.addSpacing(4)
+
+        # Clean inline stats strip
+        stats_row = QHBoxLayout()
+        stats_row.setSpacing(14)
+
+        imdb_wrap = QHBoxLayout()
+        imdb_wrap.setSpacing(5)
+        star_icon = QLabel()
+        star_icon.setStyleSheet("background: transparent;")
+        star_icon.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 15))
+        imdb_wrap.addWidget(star_icon)
+        self.imdb_val = QLabel("—")
+        self.imdb_val.setStyleSheet(
+            f"font-size: 16px; font-weight: 700; color: {PALETTE['gold']}; background: transparent;"
+        )
+        imdb_wrap.addWidget(self.imdb_val)
+        stats_row.addLayout(imdb_wrap)
+
+        self.votes_val = QLabel("")
+        self.votes_val.setStyleSheet(
+            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
+        )
+        stats_row.addWidget(self.votes_val)
+
+        self.counsel_val = QLabel("")
+        self.counsel_val.setToolTip(
+            "Counsel Score: IMDb weighted rating balancing score with vote count."
+        )
+        self.counsel_val.setStyleSheet(
+            f"font-size: 12px; color: {PALETTE['text_secondary']}; background: transparent;"
+        )
+        stats_row.addWidget(self.counsel_val)
+        stats_row.addStretch(1)
+        hero_meta.addLayout(stats_row)
+        hero_meta.addStretch(1)
+        hero_row.addLayout(hero_meta, 1)
+        layout.addLayout(hero_row)
+
+        # Primary Actions
+        action_row = QHBoxLayout()
+        action_row.setSpacing(10)
+        self.watchlist_btn = QPushButton("Add to Watchlist")
+        self.watchlist_btn.setObjectName("PrimaryButton")
+        self.watchlist_btn.setFixedHeight(38)
+        self.watchlist_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.watchlist_btn.clicked.connect(self._on_watchlist_click)
+        action_row.addWidget(self.watchlist_btn, 1)
+
+        self.watched_btn = QPushButton("Mark Watched")
+        self.watched_btn.setFixedHeight(38)
+        self.watched_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.watched_btn.clicked.connect(self._on_watched_click)
+        action_row.addWidget(self.watched_btn, 1)
+        layout.addLayout(action_row)
+
+        # Synopsis (spacious, soft line height for comfortable reading)
+        syn_head = QLabel("SYNOPSIS")
+        syn_head.setObjectName("SectionHeading")
+        layout.addWidget(syn_head)
+
+        self.overview_lbl = QLabel()
+        self.overview_lbl.setWordWrap(True)
+        self.overview_lbl.setStyleSheet(
+            f"font-size: 13.5px; color: #C2C7D2; line-height: 1.65; background: transparent;"
+        )
+        layout.addWidget(self.overview_lbl)
+
+        # Personal Rating & Auto-Saved Notes
+        rate_head = QLabel("YOUR RATING & NOTES")
+        rate_head.setObjectName("SectionHeading")
+        layout.addWidget(rate_head)
+
+        self.star_bar = StarRatingBar()
+        self.star_bar.rating_changed.connect(self._on_rating_changed)
+        layout.addWidget(self.star_bar)
+
+        self.notes_edit = QPlainTextEdit()
+        self.notes_edit.setPlaceholderText("Add personal notes (saved automatically)...")
+        self.notes_edit.setFixedHeight(84)
+        self.notes_edit.textChanged.connect(self._schedule_notes_autosave)
+        layout.addWidget(self.notes_edit)
+
+        # Clean Footer Actions
+        footer_row = QHBoxLayout()
+        footer_row.setSpacing(8)
+        self.similar_btn = QPushButton("Similar Movies")
+        self.similar_btn.setIcon(svg_icon("layers", PALETTE["text"], 14))
+        self.similar_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.similar_btn.clicked.connect(self._on_similar_click)
+        footer_row.addWidget(self.similar_btn, 1)
+
+        self.imdb_btn = QPushButton("IMDb")
+        self.imdb_btn.setIcon(svg_icon("external-link", PALETTE["text"], 14))
+        self.imdb_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.imdb_btn.clicked.connect(self._open_imdb)
+        footer_row.addWidget(self.imdb_btn)
+
+        self.dismiss_btn = QPushButton("Hide")
+        self.dismiss_btn.setObjectName("DangerButton")
+        self.dismiss_btn.setIcon(svg_icon("eye-off", PALETTE["crimson"], 14))
+        self.dismiss_btn.setToolTip("Hide from For You recommendations")
+        self.dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.dismiss_btn.clicked.connect(self._on_hide_click)
+        footer_row.addWidget(self.dismiss_btn)
+        layout.addLayout(footer_row)
+
+        layout.addStretch(1)
+
+    def sync_geometry(self) -> None:
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        self.setGeometry(0, 0, parent.width(), parent.height())
+        self._scrim.setGeometry(0, 0, self.width(), self.height())
+        self._panel.setGeometry(self.width() - self.SHEET_W, 0, self.SHEET_W, self.height())
+
+    def current_film_id(self) -> str | None:
+        return self._film.imdb_id if self._film else None
+
+    def open_film(self, film: Film, entry: WatchlistEntry | None = None, *, animate: bool = True) -> None:
+        was_visible = self.isVisible()
+        self._populate(film, entry)
+        self.sync_geometry()
+        self.show()
+        self.raise_()
+
+        if animate and not was_visible:
+            end_pos = QPoint(self.width() - self.SHEET_W, 0)
+            start_pos = QPoint(self.width(), 0)
+            self._panel.move(start_pos)
+            anim = QPropertyAnimation(self._panel, b"pos", self)
+            anim.setDuration(220)
+            anim.setStartValue(start_pos)
+            anim.setEndValue(end_pos)
+            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._slide_anim = anim
+            anim.start()
+            fade_in_widget(self._scrim, duration_ms=180, start_opacity=0.0)
+
+    def refresh_entry(self, film: Film, entry: WatchlistEntry | None) -> None:
+        if self._film and self._film.imdb_id == film.imdb_id:
+            self._populate(film, entry)
+
+    def dismiss_sheet(self) -> None:
+        if not self.isVisible():
+            return
+        end_pos = QPoint(self.width(), 0)
+        anim = QPropertyAnimation(self._panel, b"pos", self)
+        anim.setDuration(170)
+        anim.setStartValue(self._panel.pos())
+        anim.setEndValue(end_pos)
+        anim.setEasingCurve(QEasingCurve.Type.InCubic)
+        anim.finished.connect(self.hide)
+        anim.finished.connect(self.closed.emit)
+        self._slide_anim = anim
+        anim.start()
+
+    def _populate(self, film: Film, entry: WatchlistEntry | None) -> None:
+        self._notes_timer.stop()
+        self._film = film
+        self._entry = entry
+
+        self.genre_eyebrow.setText("  ·  ".join(film.genres).upper() if film.genres else "CINEMA")
+        self.poster_lbl.setPixmap(
+            _rounded_cover_pixmap(
+                render_placeholder_poster(film, 134, 198).toImage(), 134, 198, radius=9
+            )
+        )
+        self.title_lbl.setText(film.title)
+
+        meta = [str(film.year) if film.year else "N/A", film.formatted_runtime]
+        if film.content_rating:
+            meta.append(film.content_rating)
+        self.meta_lbl.setText("  ·  ".join(meta))
+        self.director_lbl.setText(f"Directed by {film.director}" if film.director else "")
+        self.director_lbl.setVisible(bool(film.director))
+
+        self.imdb_val.setText(film.formatted_rating)
+        self.votes_val.setText(f"{film.formatted_votes} votes" if film.votes else "")
+        self.counsel_val.setText(f"Score {film.counsel_score:.2f}" if film.counsel_score else "")
+
+        self.overview_lbl.setText(
+            film.overview if film.overview else "Loading synopsis..."
+        )
+
+        if entry:
+            self.watchlist_btn.setText("Remove")
+            self.watchlist_btn.setObjectName("DangerButton")
+            self.watchlist_btn.setIcon(svg_icon("trash", PALETTE["crimson"], 14))
+            self.watched_btn.setText("Move to To-Watch" if entry.status == "watched" else "Mark Watched")
+            self.watched_btn.setIcon(
+                svg_icon("bookmark", PALETTE["text"], 14)
+                if entry.status == "watched"
+                else svg_icon("check-circle", PALETTE["sage"], 14)
+            )
+            self.star_bar.set_rating(entry.user_rating)
+            self.notes_edit.blockSignals(True)
+            self.notes_edit.setPlainText(entry.notes)
+            self.notes_edit.blockSignals(False)
+        else:
+            self.watchlist_btn.setText("Add to Watchlist")
+            self.watchlist_btn.setObjectName("PrimaryButton")
+            self.watchlist_btn.setIcon(svg_icon("bookmark", "#121418", 14))
+            self.watched_btn.setText("Mark Watched")
+            self.watched_btn.setIcon(svg_icon("check-circle", PALETTE["text"], 14))
+            self.star_bar.set_rating(None)
+            self.notes_edit.blockSignals(True)
+            self.notes_edit.setPlainText("")
+            self.notes_edit.blockSignals(False)
+
+        self.watchlist_btn.style().unpolish(self.watchlist_btn)
+        self.watchlist_btn.style().polish(self.watchlist_btn)
+
+    def update_film_enrichment(self, film: Film) -> None:
+        if not self._film or self._film.imdb_id != film.imdb_id:
+            return
+        self._film = film
+        if film.director:
+            self.director_lbl.setText(f"Directed by {film.director}")
+            self.director_lbl.setVisible(True)
+        if film.content_rating:
+            meta = [str(film.year) if film.year else "N/A", film.formatted_runtime, film.content_rating]
+            self.meta_lbl.setText("  ·  ".join(meta))
+        self.overview_lbl.setText(
+            film.overview if film.overview else "No synopsis available. Open IMDb for full details."
+        )
+
+    def set_poster_image(self, imdb_id: str, img: QImage, *, animate: bool = True) -> None:
+        if not self._film or self._film.imdb_id != imdb_id or img.isNull():
+            return
+        self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 134, 198, radius=9))
+        if animate:
+            fade_in_widget(self.poster_lbl, duration_ms=180, start_opacity=0.35)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if not self._panel.geometry().contains(event.pos()):
+            self.dismiss_sheet()
+        super().mousePressEvent(event)
+
+    def _schedule_notes_autosave(self) -> None:
+        if self._film is not None:
+            self._notes_timer.start()
+
+    def _on_watchlist_click(self) -> None:
+        if not self._film:
+            return
+        if self._entry:
+            self.watchlist_remove_requested.emit(self._film.imdb_id)
+        else:
+            self.watchlist_save_requested.emit(
+                self._film, "to_watch", self.star_bar.rating(), self.notes_edit.toPlainText().strip()
+            )
+
+    def _on_watched_click(self) -> None:
+        if not self._film:
+            return
+        new_status = "to_watch" if (self._entry and self._entry.status == "watched") else "watched"
+        self.watchlist_save_requested.emit(
+            self._film, new_status, self.star_bar.rating(), self.notes_edit.toPlainText().strip()
+        )
+
+    def _on_rating_changed(self, rating: int | None) -> None:
+        if not self._film:
+            return
+        status = "watched" if rating is not None else (self._entry.status if self._entry else "to_watch")
+        self.watchlist_save_requested.emit(
+            self._film, status, rating, self.notes_edit.toPlainText().strip()
+        )
+
+    def _on_save_notes(self) -> None:
+        if not self._film:
+            return
+        status = self._entry.status if self._entry else "to_watch"
+        self.watchlist_save_requested.emit(
+            self._film, status, self.star_bar.rating(), self.notes_edit.toPlainText().strip()
+        )
+
+    def _on_similar_click(self) -> None:
+        if self._film:
+            film = self._film
+            self.dismiss_sheet()
+            self.find_similar_requested.emit(film)
+
+    def _on_hide_click(self) -> None:
+        if self._film:
+            film = self._film
+            self.dismiss_sheet()
+            self.dismiss_requested.emit(film)
+
+    def _open_imdb(self) -> None:
+        if self._film:
+            QDesktopServices.openUrl(QUrl(self._film.imdb_url))
+
+
 class TasteCalibrationWidget(QWidget):
-    """Interactive Taste Profile onboarding & editor gating Counsel recommendations."""
+    """Centered, calm 4-question Taste Setup gating For You recommendations."""
 
     profile_saved = Signal(object)  # TasteProfile
     browse_discover_requested = Signal()
@@ -508,50 +894,59 @@ class TasteCalibrationWidget(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
 
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 4, 8, 24)
-        layout.setSpacing(16)
-        scroll.setWidget(host)
+        center_wrap = QWidget()
+        center_row = QHBoxLayout(center_wrap)
+        center_row.setContentsMargins(24, 12, 24, 32)
+        center_row.addStretch(1)
 
-        # Hero notice card: explain WHY Counsel is locked until taste is known
-        hero = QFrame()
-        hero.setObjectName("PanelBox")
-        h_layout = QVBoxLayout(hero)
-        h_layout.setContentsMargins(20, 18, 20, 18)
-        h_layout.setSpacing(10)
+        column = QWidget()
+        column.setMaximumWidth(740)
+        column.setMinimumWidth(560)
+        layout = QVBoxLayout(column)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(18)
 
-        title_row = QHBoxLayout()
-        title_row.setSpacing(10)
-        icon_lbl = QLabel()
-        icon_lbl.setStyleSheet("background: transparent;")
-        icon_lbl.setPixmap(svg_pixmap("user-check", PALETTE["gold"], 22))
-        title_row.addWidget(icon_lbl)
+        center_row.addWidget(column)
+        center_row.addStretch(1)
+        scroll.setWidget(center_wrap)
 
-        self.hero_title = QLabel("Calibrate Counsel to Your Taste")
-        self.hero_title.setStyleSheet(
-            f"font-family: 'Georgia', serif; font-size: 19px; font-weight: 700; "
-            f"color: {PALETTE['text']}; background: transparent;"
+        # Header intro
+        intro_box = QFrame()
+        intro_box.setObjectName("PanelBox")
+        il = QVBoxLayout(intro_box)
+        il.setContentsMargins(24, 22, 24, 22)
+        il.setSpacing(10)
+
+        t_row = QHBoxLayout()
+        t_row.setSpacing(10)
+        ic = QLabel()
+        ic.setStyleSheet("background: transparent;")
+        ic.setPixmap(svg_pixmap("user-check", PALETTE["gold"], 22))
+        t_row.addWidget(ic)
+
+        title = QLabel("Tell Film Counsel What You Enjoy")
+        title.setStyleSheet(
+            f"font-family: '{DISPLAY_FONT}', Georgia, serif; font-size: 21px; "
+            f"font-weight: 700; color: {PALETTE['text']}; background: transparent;"
         )
-        title_row.addWidget(self.hero_title, 1)
-        h_layout.addLayout(title_row)
+        t_row.addWidget(title, 1)
+        il.addLayout(t_row)
 
         desc = QLabel(
-            "Film Counsel does not push generic picks before knowing what you enjoy. "
-            "Unlock tailored recommendations either by saving at least 3 films to your Watchlist, "
-            "or by answering four quick preference questions below."
+            "Instead of guessing blindly, For You unlocks once you save 3 movies to your Watchlist "
+            "or answer four quick questions below."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet(
-            f"font-size: 13px; color: {PALETTE['text_secondary']}; line-height: 1.5; background: transparent;"
+            f"font-size: 13.5px; color: {PALETTE['text_secondary']}; line-height: 1.6; background: transparent;"
         )
-        h_layout.addWidget(desc)
+        il.addWidget(desc)
 
         prog_row = QHBoxLayout()
         prog_row.setSpacing(12)
-        self.progress_lbl = QLabel("Library signal: 0 / 3 films saved")
+        self.progress_lbl = QLabel("Watchlist: 0 / 3 saved")
         self.progress_lbl.setStyleSheet(
-            f"font-size: 12px; font-weight: 600; color: {PALETTE['gold']}; background: transparent;"
+            f"font-size: 12.5px; font-weight: 600; color: {PALETTE['gold']}; background: transparent;"
         )
         prog_row.addWidget(self.progress_lbl)
 
@@ -559,32 +954,33 @@ class TasteCalibrationWidget(QWidget):
         self.progress_bar.setRange(0, 3)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
-        self.progress_bar.setFixedHeight(7)
+        self.progress_bar.setFixedHeight(6)
         prog_row.addWidget(self.progress_bar, 1)
 
         browse_btn = QPushButton("Browse Discover")
+        browse_btn.setObjectName("SoftButton")
         browse_btn.setIcon(svg_icon("compass", PALETTE["text"], 14))
         browse_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         browse_btn.clicked.connect(self.browse_discover_requested.emit)
         prog_row.addWidget(browse_btn)
-        h_layout.addLayout(prog_row)
-        layout.addWidget(hero)
+        il.addLayout(prog_row)
+        layout.addWidget(intro_box)
 
-        # Question 1: Favorite Genres
+        # Q1: Favorite Genres
         q1_box = QFrame()
         q1_box.setObjectName("PanelBox")
         q1 = QVBoxLayout(q1_box)
-        q1.setContentsMargins(18, 16, 18, 16)
+        q1.setContentsMargins(22, 18, 22, 20)
         q1.setSpacing(10)
-        q1_h = QLabel("1. WHICH GENRES DO YOU GRAVITATE TOWARD?")
+        q1_h = QLabel("1. FAVORITE GENRES")
         q1_h.setObjectName("SectionHeading")
-        q1_sub = QLabel("Pick 2 to 5 favorites so Counsel knows your core wheelhouse.")
-        q1_sub.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_secondary']}; background: transparent;")
+        q1_sub = QLabel("Pick 2 to 5 genres you naturally reach for.")
+        q1_sub.setStyleSheet(f"font-size: 13px; color: {PALETTE['text_secondary']}; background: transparent;")
         q1.addWidget(q1_h)
         q1.addWidget(q1_sub)
 
         g_grid = QGridLayout()
-        g_grid.setSpacing(7)
+        g_grid.setSpacing(8)
         for idx, genre in enumerate(self.CALIBRATION_GENRES):
             btn = QPushButton(genre)
             btn.setObjectName("GenrePill")
@@ -596,63 +992,58 @@ class TasteCalibrationWidget(QWidget):
         q1.addLayout(g_grid)
         layout.addWidget(q1_box)
 
-        # Question 2: Era Preference
+        # Q2, Q3, Q4
         layout.addWidget(
             self._make_choice_card(
-                "2. WHAT CINEMA ERA FEELS MOST AT HOME?",
+                "2. PREFERRED ERA",
                 self._era_group,
                 (
-                    ("any", "Open to Any Era"),
-                    ("modern", "Modern Cinema (2014+)"),
-                    ("nineties_2010s", "1990s to Early 2010s"),
-                    ("classics", "Golden Classics (Pre-1990)"),
+                    ("any", "Any Era"),
+                    ("modern", "Modern (2014+)"),
+                    ("nineties_2010s", "1990s - 2010s"),
+                    ("classics", "Classics (Pre-1990)"),
                 ),
             )
         )
-
-        # Question 3: Runtime Comfort
         layout.addWidget(
             self._make_choice_card(
-                "3. HOW LONG DO YOU USUALLY WANT A FILM TO BE?",
+                "3. PREFERRED LENGTH",
                 self._runtime_group,
                 (
-                    ("any", "Any Runtime"),
-                    ("short", "Tight && Punchy (Under 105m)"),
-                    ("standard", "Standard Feature (100 - 140m)"),
-                    ("epic", "Immersive Epics (140m+)"),
+                    ("any", "Any Length"),
+                    ("short", "Under 105 min"),
+                    ("standard", "Around 2 hours"),
+                    ("epic", "Long Epics (140m+)"),
                 ),
             )
         )
-
-        # Question 4: Discovery Style
         layout.addWidget(
             self._make_choice_card(
-                "4. HOW ADVENTUROUS SHOULD COUNSEL PICKS BE?",
+                "4. DISCOVERY STYLE",
                 self._style_group,
                 (
-                    ("acclaimed", "Essential Masterpieces"),
-                    ("balanced", "Balanced Acclaim && Discovery"),
-                    ("hidden_gems", "Hidden Gems && Cult Picks"),
+                    ("acclaimed", "Essential Classics"),
+                    ("balanced", "Balanced Mix"),
+                    ("hidden_gems", "Hidden Gems"),
                 ),
             )
         )
 
-        # Footer Submit Row
+        # Footer CTA
         footer = QHBoxLayout()
-        self.hint_lbl = QLabel("Select at least 1 favorite genre above to unlock Counsel Picks.")
-        self.hint_lbl.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;")
+        self.hint_lbl = QLabel("Pick at least 1 favorite genre above to unlock.")
+        self.hint_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_muted']}; background: transparent;")
         footer.addWidget(self.hint_lbl, 1)
 
-        self.submit_btn = QPushButton("Save Taste Profile && Unlock Counsel")
+        self.submit_btn = QPushButton("Unlock For You")
         self.submit_btn.setObjectName("PrimaryButton")
-        self.submit_btn.setIcon(svg_icon("sparkles", "#101217", 15))
+        self.submit_btn.setIcon(svg_icon("sparkles", "#121418", 15))
         self.submit_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.submit_btn.setFixedHeight(38)
+        self.submit_btn.setFixedHeight(40)
         self.submit_btn.setEnabled(False)
         self.submit_btn.clicked.connect(self._on_submit)
         footer.addWidget(self.submit_btn)
         layout.addLayout(footer)
-
         layout.addStretch(1)
 
     @staticmethod
@@ -664,7 +1055,7 @@ class TasteCalibrationWidget(QWidget):
         box = QFrame()
         box.setObjectName("PanelBox")
         v = QVBoxLayout(box)
-        v.setContentsMargins(18, 14, 18, 16)
+        v.setContentsMargins(22, 16, 22, 18)
         v.setSpacing(10)
 
         h = QLabel(heading)
@@ -690,7 +1081,7 @@ class TasteCalibrationWidget(QWidget):
     def load_state(self, profile: TasteProfile, library_count: int, required: int) -> None:
         self.progress_bar.setMaximum(required)
         self.progress_bar.setValue(min(library_count, required))
-        self.progress_lbl.setText(f"Library signal: {library_count} / {required} films saved")
+        self.progress_lbl.setText(f"Watchlist: {library_count} / {required} saved")
 
         selected = set(profile.favorite_genres)
         for genre, btn in self._genre_buttons.items():
@@ -721,10 +1112,10 @@ class TasteCalibrationWidget(QWidget):
         self.submit_btn.setEnabled(ready)
         if ready:
             self.hint_lbl.setText(f"Selected: {', '.join(picked[:5])}")
-            self.hint_lbl.setStyleSheet(f"font-size: 12px; color: {PALETTE['gold']}; background: transparent;")
+            self.hint_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['gold']}; background: transparent;")
         else:
-            self.hint_lbl.setText("Select at least 1 favorite genre above to unlock Counsel Picks.")
-            self.hint_lbl.setStyleSheet(f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;")
+            self.hint_lbl.setText("Pick at least 1 favorite genre above to unlock.")
+            self.hint_lbl.setStyleSheet(f"font-size: 12.5px; color: {PALETTE['text_muted']}; background: transparent;")
 
     def _on_submit(self) -> None:
         picked = tuple(g for g, b in self._genre_buttons.items() if b.isChecked())
@@ -738,374 +1129,3 @@ class TasteCalibrationWidget(QWidget):
             discovery_style=self._selected_group_key(self._style_group, "balanced"),
         )
         self.profile_saved.emit(profile)
-
-
-class DetailInspector(QWidget):
-    """Right-hand film dossier inspector with crisp SVG icons, ratings, notes, and similar films."""
-
-    watchlist_save_requested = Signal(object, str, object, str)
-    watchlist_remove_requested = Signal(str)
-    find_similar_requested = Signal(object)
-    dismiss_requested = Signal(object)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("InspectorPane")
-        self.setFixedWidth(342)
-        self._film: Film | None = None
-        self._entry: WatchlistEntry | None = None
-        self._notes_timer = QTimer(self)
-        self._notes_timer.setSingleShot(True)
-        self._notes_timer.setInterval(650)
-        self._notes_timer.timeout.connect(self._on_save_notes)
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(scroll)
-
-        container = QWidget()
-        container.setObjectName("InspectorBody")
-        container.setMaximumWidth(332)
-        container.setStyleSheet(f"QWidget#InspectorBody {{ background: {PALETTE['rail']}; }}")
-        scroll.setWidget(container)
-
-        self._layout = QVBoxLayout(container)
-        self._layout.setContentsMargins(18, 16, 18, 18)
-        self._layout.setSpacing(10)
-
-        self.empty_label = QLabel(
-            "Select any film to view its dossier, synopsis, personal rating, and similar titles."
-        )
-        self.empty_label.setWordWrap(True)
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setStyleSheet(
-            f"color: {PALETTE['text_muted']}; font-size: 13px; padding: 60px 12px; background: transparent;"
-        )
-        self._layout.addWidget(self.empty_label)
-
-        self.content = QWidget()
-        self.content.setObjectName("InspectorInner")
-        self.content.setStyleSheet("QWidget#InspectorInner { background: transparent; }")
-        self.content.setVisible(False)
-        c_layout = QVBoxLayout(self.content)
-        c_layout.setContentsMargins(0, 0, 0, 0)
-        c_layout.setSpacing(12)
-
-        # Poster
-        self.poster_lbl = QLabel()
-        self.poster_lbl.setFixedSize(148, 218)
-        self.poster_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.poster_lbl.setStyleSheet("background: transparent; border: none;")
-        poster_row = QHBoxLayout()
-        poster_row.addStretch(1)
-        poster_row.addWidget(self.poster_lbl)
-        poster_row.addStretch(1)
-        c_layout.addLayout(poster_row)
-
-        # Title & Meta
-        self.title_lbl = QLabel()
-        self.title_lbl.setWordWrap(True)
-        self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.title_lbl.setStyleSheet(
-            f"font-family: 'Georgia', serif; font-size: 18px; font-weight: 700; "
-            f"color: {PALETTE['text']}; background: transparent;"
-        )
-        c_layout.addWidget(self.title_lbl)
-
-        self.meta_lbl = QLabel()
-        self.meta_lbl.setWordWrap(True)
-        self.meta_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.meta_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['text_secondary']}; background: transparent;"
-        )
-        c_layout.addWidget(self.meta_lbl)
-
-        self.director_lbl = QLabel()
-        self.director_lbl.setWordWrap(True)
-        self.director_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.director_lbl.setStyleSheet(
-            f"font-size: 12px; color: {PALETTE['text_muted']}; background: transparent;"
-        )
-        c_layout.addWidget(self.director_lbl)
-
-        # Metrics row (IMDb with SVG star + Counsel Score + Votes)
-        stats_box = QFrame()
-        stats_box.setObjectName("PanelBox")
-        stats_layout = QHBoxLayout(stats_box)
-        stats_layout.setContentsMargins(10, 10, 10, 10)
-        self.imdb_stat = self._make_stat_col("IMDb", "Average IMDb rating out of 10.", with_star=True)
-        self.counsel_stat = self._make_stat_col(
-            "Counsel",
-            "IMDb Bayesian weighted score balancing rating with vote count so high-vote classics rank above small-sample outliers.",
-        )
-        self.votes_stat = self._make_stat_col("Votes", "Total IMDb user ratings.")
-        stats_layout.addLayout(self.imdb_stat[0])
-        stats_layout.addLayout(self.counsel_stat[0])
-        stats_layout.addLayout(self.votes_stat[0])
-        c_layout.addWidget(stats_box)
-
-        self.genres_lbl = QLabel()
-        self.genres_lbl.setWordWrap(True)
-        self.genres_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.genres_lbl.setStyleSheet(
-            f"font-size: 11.5px; color: {PALETTE['gold']}; font-weight: 600; background: transparent;"
-        )
-        c_layout.addWidget(self.genres_lbl)
-
-        ov_head = QLabel("SYNOPSIS")
-        ov_head.setObjectName("SectionHeading")
-        c_layout.addWidget(ov_head)
-
-        self.overview_lbl = QLabel()
-        self.overview_lbl.setWordWrap(True)
-        self.overview_lbl.setStyleSheet(
-            f"font-size: 12.5px; line-height: 1.5; color: {PALETTE['text_secondary']}; background: transparent;"
-        )
-        c_layout.addWidget(self.overview_lbl)
-
-        # Primary Actions with SVG icons
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
-        self.watchlist_btn = QPushButton("Watchlist")
-        self.watchlist_btn.setObjectName("PrimaryButton")
-        self.watchlist_btn.setIconSize(QSize(14, 14))
-        self.watchlist_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.watchlist_btn.clicked.connect(self._on_watchlist_click)
-        action_row.addWidget(self.watchlist_btn, 1)
-
-        self.watched_btn = QPushButton("Watched")
-        self.watched_btn.setIcon(svg_icon("check-circle", PALETTE["text"], 14))
-        self.watched_btn.setIconSize(QSize(14, 14))
-        self.watched_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.watched_btn.clicked.connect(self._on_watched_click)
-        action_row.addWidget(self.watched_btn, 1)
-        c_layout.addLayout(action_row)
-
-        rate_head = QLabel("YOUR RATING & NOTES")
-        rate_head.setObjectName("SectionHeading")
-        c_layout.addWidget(rate_head)
-
-        self.star_bar = StarRatingBar()
-        self.star_bar.rating_changed.connect(self._on_rating_changed)
-        c_layout.addWidget(self.star_bar)
-
-        self.notes_edit = QPlainTextEdit()
-        self.notes_edit.setPlaceholderText("Personal notes (auto-saved)...")
-        self.notes_edit.setFixedHeight(64)
-        self.notes_edit.textChanged.connect(self._schedule_notes_autosave)
-        c_layout.addWidget(self.notes_edit)
-
-        # Compact 3-button bottom action strip (Similar / IMDb / Hide)
-        bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(6)
-        self.similar_btn = QPushButton("Similar")
-        self.similar_btn.setIcon(svg_icon("layers", PALETTE["text"], 13))
-        self.similar_btn.setToolTip("Find similar movies")
-        self.similar_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.similar_btn.clicked.connect(
-            lambda: self._film and self.find_similar_requested.emit(self._film)
-        )
-        bottom_row.addWidget(self.similar_btn, 1)
-
-        self.imdb_btn = QPushButton("IMDb")
-        self.imdb_btn.setIcon(svg_icon("external-link", PALETTE["text"], 13))
-        self.imdb_btn.setToolTip("Open IMDb page in browser")
-        self.imdb_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.imdb_btn.clicked.connect(self._open_imdb)
-        bottom_row.addWidget(self.imdb_btn, 1)
-
-        self.dismiss_btn = QPushButton("Hide")
-        self.dismiss_btn.setObjectName("DangerButton")
-        self.dismiss_btn.setIcon(svg_icon("eye-off", PALETTE["crimson"], 13))
-        self.dismiss_btn.setToolTip("Hide from Counsel recommendations")
-        self.dismiss_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.dismiss_btn.clicked.connect(
-            lambda: self._film and self.dismiss_requested.emit(self._film)
-        )
-        bottom_row.addWidget(self.dismiss_btn)
-        c_layout.addLayout(bottom_row)
-
-        self._layout.addWidget(self.content)
-        self._layout.addStretch(1)
-
-    @staticmethod
-    def _make_stat_col(
-        caption: str, tooltip: str = "", *, with_star: bool = False
-    ) -> tuple[QVBoxLayout, QLabel]:
-        col = QVBoxLayout()
-        col.setSpacing(3)
-
-        val_row = QHBoxLayout()
-        val_row.setContentsMargins(0, 0, 0, 0)
-        val_row.setSpacing(4)
-        val_row.addStretch(1)
-        if with_star:
-            s_lbl = QLabel()
-            s_lbl.setStyleSheet("background: transparent;")
-            s_lbl.setPixmap(svg_pixmap("star-filled", PALETTE["gold"], 14))
-            val_row.addWidget(s_lbl)
-        val_lbl = QLabel("—")
-        val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        val_lbl.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; "
-            f"color: {PALETTE['gold'] if with_star else PALETTE['text']}; background: transparent;"
-        )
-        val_row.addWidget(val_lbl)
-        val_row.addStretch(1)
-
-        cap_lbl = QLabel(caption.upper())
-        cap_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        cap_lbl.setStyleSheet(
-            f"font-size: 10px; font-weight: 600; color: {PALETTE['text_muted']}; "
-            f"letter-spacing: 0.9px; background: transparent;"
-        )
-        if tooltip:
-            val_lbl.setToolTip(tooltip)
-            cap_lbl.setToolTip(tooltip)
-        col.addLayout(val_row)
-        col.addWidget(cap_lbl)
-        return col, val_lbl
-
-    def current_film_id(self) -> str | None:
-        return self._film.imdb_id if self._film else None
-
-    def show_film(self, film: Film, entry: WatchlistEntry | None = None, *, animate: bool = True) -> None:
-        film_changed = self._film is None or self._film.imdb_id != film.imdb_id
-        self._film = film
-        self._entry = entry
-        self.empty_label.setVisible(False)
-        self.content.setVisible(True)
-        if animate and film_changed:
-            fade_in_widget(self.content, duration_ms=160, start_opacity=0.2)
-
-        self._notes_timer.stop()
-        self.poster_lbl.setPixmap(
-            _rounded_cover_pixmap(
-                render_placeholder_poster(film, 148, 218).toImage(), 148, 218, radius=8
-            )
-        )
-        self.title_lbl.setText(film.title)
-
-        meta = [str(film.year) if film.year else "Year N/A", film.formatted_runtime]
-        if film.content_rating:
-            meta.append(film.content_rating)
-        self.meta_lbl.setText("  /  ".join(meta))
-        self.director_lbl.setText(f"Directed by {film.director}" if film.director else "")
-        self.director_lbl.setVisible(bool(film.director))
-
-        self.imdb_stat[1].setText(film.formatted_rating)
-        self.counsel_stat[1].setText(f"{film.counsel_score:.2f}" if film.counsel_score else "—")
-        self.votes_stat[1].setText(film.formatted_votes)
-        self.genres_lbl.setText(", ".join(film.genres) if film.genres else "Unclassified")
-
-        self.overview_lbl.setText(
-            film.overview
-            if film.overview
-            else "Fetching synopsis from official metadata services..."
-        )
-
-        if entry:
-            self.watchlist_btn.setText("Remove")
-            self.watchlist_btn.setObjectName("DangerButton")
-            self.watchlist_btn.setIcon(svg_icon("trash", PALETTE["crimson"], 14))
-            self.watched_btn.setText("To Watch" if entry.status == "watched" else "Mark Watched")
-            self.watched_btn.setIcon(
-                svg_icon("bookmark", PALETTE["text"], 14)
-                if entry.status == "watched"
-                else svg_icon("check-circle", PALETTE["sage"], 14)
-            )
-            self.star_bar.set_rating(entry.user_rating)
-            self.notes_edit.blockSignals(True)
-            self.notes_edit.setPlainText(entry.notes)
-            self.notes_edit.blockSignals(False)
-        else:
-            self.watchlist_btn.setText("Watchlist")
-            self.watchlist_btn.setObjectName("PrimaryButton")
-            self.watchlist_btn.setIcon(svg_icon("bookmark", "#101217", 14))
-            self.watched_btn.setText("Mark Watched")
-            self.watched_btn.setIcon(svg_icon("check-circle", PALETTE["text"], 14))
-            self.star_bar.set_rating(None)
-            self.notes_edit.blockSignals(True)
-            self.notes_edit.setPlainText("")
-            self.notes_edit.blockSignals(False)
-
-        self.watchlist_btn.style().unpolish(self.watchlist_btn)
-        self.watchlist_btn.style().polish(self.watchlist_btn)
-
-    def update_film_enrichment(self, film: Film) -> None:
-        if not self._film or self._film.imdb_id != film.imdb_id:
-            return
-        self._film = film
-        if film.director:
-            self.director_lbl.setText(f"Directed by {film.director}")
-            self.director_lbl.setVisible(True)
-        if film.content_rating:
-            meta = [str(film.year) if film.year else "Year N/A", film.formatted_runtime, film.content_rating]
-            self.meta_lbl.setText("  /  ".join(meta))
-        self.overview_lbl.setText(
-            film.overview
-            if film.overview
-            else "No synopsis available offline. Open IMDb for full details."
-        )
-
-    def set_poster_image(self, imdb_id: str, img: QImage, *, animate: bool = True) -> None:
-        if not self._film or self._film.imdb_id != imdb_id or img.isNull():
-            return
-        self.poster_lbl.setPixmap(_rounded_cover_pixmap(img, 148, 218, radius=8))
-        if animate:
-            fade_in_widget(self.poster_lbl, duration_ms=200, start_opacity=0.3)
-
-    def _schedule_notes_autosave(self) -> None:
-        if self._film is not None:
-            self._notes_timer.start()
-
-    def _on_watchlist_click(self) -> None:
-        if not self._film:
-            return
-        if self._entry:
-            self.watchlist_remove_requested.emit(self._film.imdb_id)
-        else:
-            self.watchlist_save_requested.emit(
-                self._film,
-                "to_watch",
-                self.star_bar.rating(),
-                self.notes_edit.toPlainText().strip(),
-            )
-
-    def _on_watched_click(self) -> None:
-        if not self._film:
-            return
-        new_status = "to_watch" if (self._entry and self._entry.status == "watched") else "watched"
-        self.watchlist_save_requested.emit(
-            self._film,
-            new_status,
-            self.star_bar.rating(),
-            self.notes_edit.toPlainText().strip(),
-        )
-
-    def _on_rating_changed(self, rating: int | None) -> None:
-        if not self._film:
-            return
-        status = "watched" if rating is not None else (self._entry.status if self._entry else "to_watch")
-        self.watchlist_save_requested.emit(
-            self._film, status, rating, self.notes_edit.toPlainText().strip()
-        )
-
-    def _on_save_notes(self) -> None:
-        if not self._film:
-            return
-        status = self._entry.status if self._entry else "to_watch"
-        self.watchlist_save_requested.emit(
-            self._film,
-            status,
-            self.star_bar.rating(),
-            self.notes_edit.toPlainText().strip(),
-        )
-
-    def _open_imdb(self) -> None:
-        if self._film:
-            QDesktopServices.openUrl(QUrl(self._film.imdb_url))
